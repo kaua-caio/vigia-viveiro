@@ -330,7 +330,7 @@ $('testPush').onclick=async()=>{
 const W=160,H=120,PIX=16,cv=document.createElement('canvas');cv.width=W;cv.height=H;
 const cx=cv.getContext('2d',{willReadFrequently:true});
 const shot=document.createElement('canvas');
-let stream=null,timer=null,bg=null,hits=0,last=0,armAt=0,lock=null,count=0,pauseUntil=0,hasTorch=false,blink=null;
+let stream=null,timer=null,bg=null,hits=0,last=0,armAt=0,lock=null,count=0,pauseUntil=0,hasTorch=false,blink=null,armed=true;
 
 /* ---------- flash (lanterna) ---------- */
 const track=()=>stream?.getVideoTracks()[0];
@@ -487,9 +487,9 @@ function tick(){
   $('lvl').style.background=score>=sens?'var(--bad)':'var(--go)';
   const left=Math.ceil((armAt-Date.now())/1000);
   if(left>0){$('status').textContent='Armando em '+left+' s';hits=0;broadcast({t:'nivel',s:score,sens,st:'Armando em '+left+' s'});return}
-  $('status').textContent='Vigiando · '+count+' disparo(s)';
+  $('status').textContent=(armed?'Vigiando':'Pausado pelo PC')+' · '+count+' disparo(s)';
   broadcast({t:'nivel',s:score,sens,st:$('status').textContent,n:night?+v.style.getPropertyValue('--nb')||2:0});
-  hits=score>=sens?hits+1:0;
+  hits=score>=sens&&armed?hits+1:0;
   if(hits>=($('fast').checked?1:2)&&Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
 }
 
@@ -563,6 +563,7 @@ function micTick(){
      exagerada em silêncio total. */
   micAmb=Math.max(-70,micAmb+(db-micAmb)*(over<lim?.02:.03));
   micHits=over>=lim?micHits+1:0;
+  if(!armed)micHits=0;
   if(micHits>=2&&Date.now()>armAt&&Date.now()-last>$('cool').value*1000){
     micHits=0;
     const now=Date.now();micTrigs=micTrigs.filter(t=>now-t<60000);
@@ -644,7 +645,7 @@ function startShare(){
   peer.on('connection',conn=>{
     conn.on('open',()=>{
       viewers.set(conn.peer,{conn,call:null});callViewer(conn.peer);
-      conn.send({t:'oi',count,sens:+$('sens').value,torch:hasTorch});
+      try{conn.send(cfgMsg())}catch(e){}
       viewersChanged();
     });
     conn.on('data',d=>{
@@ -652,6 +653,10 @@ function startShare(){
       if(d.t==='silenciar')$('silence').click();
       else if(d.t==='disparar')trigger(0);
       else if(d.t==='video')callViewer(conn.peer); /* PC pediu o vídeo de novo */
+      else if(d.t==='set')remoteSet(d.k,d.v);
+      else if(d.t==='acao')remoteAction(d.a,conn);
+      else if(d.t==='arquivo')remoteFile(d,conn);
+      else if(d.t==='config'){try{conn.send(cfgMsg())}catch(e){}}
     });
     const bye=()=>{const v=viewers.get(conn.peer);try{v?.call?.close()}catch(e){}viewers.delete(conn.peer);viewersChanged()};
     conn.on('close',bye);conn.on('error',bye);
@@ -663,6 +668,64 @@ function startShare(){
     else if(e.type!=='peer-unavailable')shareMsg('PC: erro ('+e.type+').');
   });
 }
+/* ---------- controle remoto pelo PC ---------- */
+/* só estes ajustes podem ser mudados pelo PC (código, transmissão e tela ficam de fora: derrubariam a conexão) */
+const REMOTE=['kind','dur','vol','awake','torch','sens','fast','cool','night','nightLight','micSend','micTrig','micSens','push','topic'];
+function cfgMsg(){
+  const v={};
+  REMOTE.forEach(k=>{const el=$(k);v[k]=el.type==='checkbox'?el.checked:el.value});
+  return {t:'cfg',v,armed,count,torchAvail:hasTorch,night,file:$('fileName').textContent.replace(/^Escolhido: /,'')};
+}
+function sendCfg(){broadcast(cfgMsg())}
+function pcNote(t){
+  $('camInfo').textContent='PC: '+t;
+  setTimeout(()=>{if($('camInfo').textContent==='PC: '+t)$('camInfo').textContent=''},5000);
+}
+async function remoteSet(k,v){
+  if(!REMOTE.includes(k))return;
+  const el=$(k);
+  if(el.type==='checkbox')el.checked=!!v;
+  else{
+    const s=String(v);
+    if(el.tagName==='SELECT'&&![...el.options].some(o=>o.value===s))return;
+    if(el.type==='range'){const x=+s;if(!isFinite(x))return;el.value=String(Math.min(+el.max,Math.max(+el.min,x)))}
+    else el.value=s.slice(0,64);
+  }
+  sync();
+  const lbl=document.querySelector('label[for="'+k+'"]');
+  pcNote('ajustou “'+(lbl?.firstChild?.textContent||k).trim()+'”');
+  /* efeitos imediatos */
+  if(k==='awake')keepAwake(el.checked);
+  else if(k==='torch'){store.set('torchCam','');if(!el.checked)setLight(false);else if(!hasTorch&&running)await reopenCamera('procurando câmera com flash')}
+  else if(k==='nightLight'){if(night)setLight(el.checked&&hasTorch)}
+  else if(k==='night')nightVotes=0;
+  else if(k==='micSend'||k==='micTrig'){await openMic();viewers.forEach((_,id)=>callViewer(id))}
+  sendCfg();
+}
+async function remoteAction(a,conn){
+  const reply=r=>{try{conn.send({t:'resultado',a,r})}catch(e){}};
+  if(a==='pausar'){armed=false;endAlarm();pcNote('vigilância pausada');reply('Vigilância pausada. O vídeo continua.')}
+  else if(a==='retomar'){armed=true;bg=null;hits=0;micHits=0;armAt=Date.now()+2000;pcNote('vigilância retomada');reply('Vigilância retomada.')}
+  else if(a==='testarSom'){pauseUntil=Math.max(pauseUntil,Date.now()+(+$('dur').value)*1000+800);reply('Teste de som: '+await alarm())}
+  else if(a==='testarFlash'){
+    if(!hasTorch){reply('Este celular/navegador não deixa controlar o flash.')}
+    else{pauseUntil=Math.max(pauseUntil,Date.now()+2700);blinkTorch(2);reply('Flash piscando por 2 s.')}
+  }
+  else if(a==='reabrirCamera'){reply('Reabrindo a câmera…');await reopenCamera('pedido do PC');reply(stream?'Câmera reaberta.':'Não consegui reabrir a câmera.')}
+  sendCfg();
+}
+async function remoteFile(d,conn){
+  const reply=r=>{try{conn.send({t:'resultado',a:'arquivo',r})}catch(e){}};
+  if(!(d.buf instanceof ArrayBuffer)||d.buf.byteLength>5e6){reply('Arquivo inválido ou maior que 5 MB.');return}
+  const name=String(d.name||'som').slice(0,80);
+  customRaw=d.buf;customBuf=null;if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl=''}
+  $('fileName').textContent='Escolhido: '+name;
+  try{await saveFile(name,customRaw)}catch(e){}
+  $('kind').value='arquivo';sync();pcNote('mandou o som “'+name+'”');
+  reply('Som “'+name+'” recebido e escolhido como alarme.');
+  sendCfg();
+}
+
 function stopShare(){
   clearTimeout(retryT);
   viewers.forEach(v=>{try{v.call?.close();v.conn.close()}catch(e){}});viewers.clear();
@@ -685,7 +748,7 @@ $('start').onclick=async()=>{
   $('camInfo').textContent='';
   await openMic();
   $('start').disabled=false;$('start').textContent='Iniciar vigilância';
-  running=true;pauseUntil=0;armAt=Date.now()+$('arm').value*1000;
+  running=true;armed=true;pauseUntil=0;armAt=Date.now()+$('arm').value*1000;
   $('lockBtn').hidden=!kiosk();setLocked(kiosk());
   $('setup').hidden=true;$('run').hidden=false;window.scrollTo(0,0);
   wake();clearInterval(timer);timer=setInterval(tick,250);
@@ -720,7 +783,7 @@ $('fire').onclick=()=>trigger(0);
 $('stop').onclick=()=>{
   clearInterval(timer);clearInterval(watch);endAlarm();keepAwake(false);needTap(false);
   broadcast({t:'parou'});stopShare();
-  running=false;setLight(false);night=false;$('v').classList.remove('night');$('nightTag').hidden=true;
+  running=false;armed=true;setLight(false);night=false;$('v').classList.remove('night');$('nightTag').hidden=true;
   closeMic();stopCam();
   try{lock?.release()}catch(e){}
   try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
@@ -728,6 +791,8 @@ $('stop').onclick=()=>{
   $('fsHint').hidden=true;
   $('run').hidden=true;$('setup').hidden=false;
 };
+/* mudanças feitas no próprio celular aparecem no PC */
+document.querySelectorAll('#setup input,#setup select').forEach(el=>el.addEventListener('change',()=>{if(running)sendCfg()}));
 }
 </script>
 </body>

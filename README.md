@@ -18,3 +18,7 @@ A transmissão é direta entre os aparelhos (WebRTC, via [PeerJS](https://peerjs
 - **Tela cheia e bloqueio:** durante a vigilância a página ocupa a tela toda e o botão voltar não sai. Para parar, segure "desbloquear" por 3 s. Para abrir sempre em tela cheia, use "Adicionar à tela inicial" / "Instalar app" no Chrome. Para travar de vez, use a Fixação de app do Android.
 - **Visão noturna:** liga sozinha quando escurece; clareia a imagem, reduz o chiado e pede exposição máxima à câmera. Precisa de um pouco de luz. Opcionalmente deixa a lanterna acesa.
 - **Microfone:** manda o som pro PC e, se quiser, dispara o alarme por barulho. Barulho contínuo (chuva, vento) vira o novo normal depois de 2 disparos.
+
+## Controle total pelo PC
+
+Na página `ver.html`, o painel **Controle do celular** mostra e muda os ajustes do celular na hora (som, duração, volume, flash, sensibilidade, pausa, visão noturna, lanterna, microfone), pausa e retoma a vigilância, testa som e flash, reabre a câmera e manda um arquivo de som (até 5 MB) pra virar o alarme. Os ajustes ficam salvos no celular.

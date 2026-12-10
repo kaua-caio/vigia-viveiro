@@ -35,6 +35,15 @@ aside{display:flex;flex-direction:column;gap:14px}
 .check{display:flex;gap:10px;align-items:center;margin-top:10px}
 .check input{width:20px;height:20px;accent-color:var(--go)}
 p{margin:4px 0;color:var(--mute)}
+#cfg h3{font-size:15px;margin:16px 0 4px;color:var(--go)}
+.field{display:block;font-weight:600;font-size:14px;margin:10px 0 4px}
+.field .val{float:right;color:var(--go);font-variant-numeric:tabular-nums}
+#cfg select{width:100%;font-size:15px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0b130e;color:var(--ink)}
+#cfg input[type=range]{width:100%;accent-color:var(--go)}
+#cfg .check{margin-top:8px}
+#cfgPanel input[type=file]{font-size:14px;max-width:100%}
+button:disabled,input:disabled,select:disabled{opacity:.5;cursor:not-allowed}
+#remoteMsg{color:var(--warn);min-height:1.5em}
 #log{list-style:none;padding:0;margin:0;max-height:52vh;overflow:auto}
 #log li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
 #log img{width:110px;border-radius:8px;cursor:zoom-in}
@@ -58,6 +67,17 @@ p{margin:4px 0;color:var(--mute)}
       <div class="row" style="margin-top:8px"><button id="audio" type="button">Ouvir o viveiro</button><button id="full" type="button">Tela cheia</button></div>
       <p id="audInfo"></p>
       <div class="check"><input type="checkbox" id="beep" checked><label for="beep">Bipe no PC quando disparar</label></div>
+    </div>
+    <div class="panel" id="cfgPanel">
+      <strong>Controle do celular</strong>
+      <div class="row" style="margin-top:8px"><button id="armBtn" type="button" disabled>Pausar vigilância</button></div>
+      <div class="row" style="margin-top:8px"><button data-a="testarSom" type="button" disabled>Testar som</button><button data-a="testarFlash" type="button" disabled>Testar flash</button></div>
+      <div class="row" style="margin-top:8px"><button data-a="reabrirCamera" type="button" disabled>Reabrir câmera</button></div>
+      <p id="remoteMsg" aria-live="polite"></p>
+      <div id="cfg"><p>Conecte pra ver os ajustes do celular.</p></div>
+      <label class="field" for="sendFile">Mandar arquivo de som pro celular</label>
+      <input type="file" id="sendFile" accept="audio/*" disabled>
+      <p id="fileNow"></p>
     </div>
     <div class="panel"><strong>Disparos</strong><ul id="log"><li><p>Nenhum desde que você abriu esta página.</p></li></ul></div>
   </aside>
@@ -89,7 +109,7 @@ function cleanup(){
   peer=conn=call=null;gotVideo=false;
 }
 function lost(msg){
-  cleanup();$('v').srcObject=null;badge(false,'');
+  cleanup();cfgOff();$('v').srcObject=null;badge(false,'');
   st('Desconectado');over(msg+' Tentando de novo em 5 s…');
   retry=setTimeout(connect,5000);
 }
@@ -143,6 +163,10 @@ function onData(d){
   }else if(d.t==='som'){
     const li=$('log').querySelector('li[data-id="'+d.id+'"] span');
     if(li){li.textContent+=' · '+d.r;if(String(d.r).startsWith('sem som'))li.style.color='var(--bad)'}
+  }else if(d.t==='cfg'){
+    showCfg(d);
+  }else if(d.t==='resultado'){
+    $('remoteMsg').textContent=d.r;
   }else if(d.t==='parou'){
     lost('A vigilância foi parada no celular.');
   }
@@ -156,6 +180,83 @@ setInterval(()=>{ /* vigia a conexão */
 $('f').onsubmit=e=>{e.preventDefault();connect()};
 $('silence').onclick=()=>{try{conn?.open&&conn.send({t:'silenciar'})}catch(e){}};
 $('fire').onclick=()=>{try{conn?.open&&conn.send({t:'disparar'})}catch(e){}};
+/* ---------- controle remoto ---------- */
+const SCHEMA=[
+  {g:'Alarme'},
+  {k:'kind',l:'Tipo de som',t:'select',o:[['sirene','Sirene'],['apito','Apito agudo'],['bipes','Bipes rápidos'],['arquivo','Arquivo de som']]},
+  {k:'dur',l:'Duração',t:'range',min:1,max:20,step:1,u:' s'},
+  {k:'vol',l:'Volume',t:'range',min:10,max:100,step:5,u:'%'},
+  {k:'torch',l:'Piscar o flash',t:'check'},
+  {k:'awake',l:'Manter a caixinha acordada',t:'check'},
+  {g:'Detecção'},
+  {k:'sens',l:'Sensibilidade (menor = mais sensível)',t:'range',min:.2,max:15,step:.1,u:'%'},
+  {k:'fast',l:'Disparar no primeiro sinal',t:'check'},
+  {k:'cool',l:'Pausa entre alarmes',t:'range',min:0,max:120,step:1,u:' s'},
+  {g:'Visão noturna'},
+  {k:'night',l:'Modo',t:'select',o:[['auto','Automático'],['on','Sempre ligado'],['off','Desligado']]},
+  {k:'nightLight',l:'Lanterna acesa quando escurecer',t:'check'},
+  {g:'Microfone'},
+  {k:'micSend',l:'Mandar o som pro PC',t:'check'},
+  {k:'micTrig',l:'Disparar por barulho',t:'check'},
+  {k:'micSens',l:'Barulho que dispara (+dB)',t:'range',min:6,max:40,step:1,u:' dB'},
+];
+const fmt=(f,v)=>(f.step<1?(+v).toLocaleString('pt-BR',{minimumFractionDigits:1}):v)+f.u;
+const send=m=>{try{if(conn?.open){conn.send(m);return true}}catch(e){}$('remoteMsg').textContent='Sem conexão com o celular.';return false};
+(function buildCfg(){
+  const box=$('cfg');box.innerHTML='';
+  SCHEMA.forEach(f=>{
+    if(f.g){const h=document.createElement('h3');h.textContent=f.g;box.append(h);return}
+    const id='c_'+f.k;
+    if(f.t==='check'){
+      const w=document.createElement('div');w.className='check';
+      const i=document.createElement('input');i.type='checkbox';i.id=id;i.disabled=true;
+      const l=document.createElement('label');l.htmlFor=id;l.textContent=f.l;
+      i.onchange=()=>send({t:'set',k:f.k,v:i.checked});
+      w.append(i,l);box.append(w);return;
+    }
+    const l=document.createElement('label');l.className='field';l.htmlFor=id;l.textContent=f.l+' ';
+    const val=document.createElement('span');val.className='val';l.append(val);box.append(l);
+    let el;
+    if(f.t==='select'){
+      el=document.createElement('select');
+      f.o.forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o)});
+      el.onchange=()=>send({t:'set',k:f.k,v:el.value});
+    }else{
+      el=document.createElement('input');el.type='range';el.min=f.min;el.max=f.max;el.step=f.step;
+      el.oninput=()=>{val.textContent=fmt(f,el.value)};
+      el.onchange=()=>send({t:'set',k:f.k,v:el.value}); /* manda ao soltar, não a cada pixel */
+    }
+    el.id=id;el.disabled=true;box.append(el);
+  });
+})();
+let remoteArmed=true;
+function showCfg(d){
+  SCHEMA.forEach(f=>{
+    if(!f.k||!(f.k in d.v))return;
+    const el=$('c_'+f.k);el.disabled=false;
+    if(document.activeElement===el&&f.t==='range')return; /* não atrapalha quem está arrastando */
+    if(f.t==='check')el.checked=!!d.v[f.k];
+    else{el.value=d.v[f.k];if(f.t==='range')el.previousElementSibling.querySelector('.val').textContent=fmt(f,el.value)}
+  });
+  remoteArmed=d.armed!==false;
+  $('armBtn').disabled=false;$('armBtn').textContent=remoteArmed?'Pausar vigilância':'Retomar vigilância';
+  $('armBtn').className=remoteArmed?'':'go';
+  document.querySelectorAll('[data-a]').forEach(b=>b.disabled=false);
+  $('sendFile').disabled=false;
+  $('fileNow').textContent=d.file&&!/^Nenhum/.test(d.file)?'No celular: '+d.file:'Nenhum arquivo de som no celular.';
+}
+function cfgOff(){
+  document.querySelectorAll('#cfg input,#cfg select,[data-a],#armBtn,#sendFile').forEach(e=>e.disabled=true);
+}
+$('armBtn').onclick=()=>send({t:'acao',a:remoteArmed?'pausar':'retomar'});
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{if(send({t:'acao',a:b.dataset.a}))$('remoteMsg').textContent='Enviado…'});
+$('sendFile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  if(f.size>5e6){$('remoteMsg').textContent='Arquivo maior que 5 MB. Use um áudio mais curto.';return}
+  $('remoteMsg').textContent='Enviando “'+f.name+'”…';
+  send({t:'arquivo',name:f.name,buf:await f.arrayBuffer()});
+};
+
 let wantAudio=store.get('verAudio','0')==='1';
 function audioBtn(){
   const v=$('v');v.muted=!wantAudio;
