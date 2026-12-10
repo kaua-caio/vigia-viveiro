@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f1a14">
+<title>Vigia do Viveiro · Ao vivo</title>
+<style>
+:root{--bg:#0f1a14;--panel:#17251d;--line:#2a3d31;--ink:#eef3ef;--mute:#9db3a4;--go:#3ddc84;--warn:#ffb020;--bad:#ff5252}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:14px max(16px,3vw);border-bottom:1px solid var(--line)}
+h1{font-size:22px;margin:0;flex:1 1 auto}
+form{display:flex;gap:8px;flex-wrap:wrap}
+input[type=text]{font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0b130e;color:var(--ink);width:14ch}
+button{font:600 15px system-ui,sans-serif;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:#22352a;color:var(--ink);cursor:pointer}
+button.go{background:var(--go);color:#062312;border:0}
+button.warn{background:var(--warn);color:#2a1a00;border:0}
+button.bad{background:var(--bad);color:#fff;border:0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:16px max(16px,3vw)}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+#stage{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:calc(100vh - 120px);width:100%}
+#stage video{width:100%;height:100%;object-fit:contain;display:block}
+#stage.alarm{outline:6px solid var(--bad);outline-offset:-6px}
+#over{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute);font-size:18px}
+#badge{position:absolute;left:12px;top:12px;background:rgba(0,0,0,.65);padding:4px 12px;border-radius:20px;font-weight:600;font-size:15px}
+#badge.live::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--bad);margin-right:8px;vertical-align:1px}
+aside{display:flex;flex-direction:column;gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.meter{height:14px;background:#0b130e;border-radius:7px;overflow:hidden;position:relative;margin-top:8px}
+.meter i{display:block;height:100%;width:0;background:var(--go);transition:width .15s}
+.meter b{position:absolute;top:0;bottom:0;left:50%;width:2px;background:var(--warn)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 auto}
+.check{display:flex;gap:10px;align-items:center;margin-top:10px}
+.check input{width:20px;height:20px;accent-color:var(--go)}
+p{margin:4px 0;color:var(--mute)}
+#log{list-style:none;padding:0;margin:0;max-height:52vh;overflow:auto}
+#log li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+#log img{width:110px;border-radius:8px;cursor:zoom-in}
+</style>
+</head>
+<body>
+<header>
+  <h1>Vigia do Viveiro · ao vivo</h1>
+  <form id="f"><input type="text" id="code" placeholder="código" autocomplete="off" aria-label="Código de acesso"><button class="go" type="submit">Conectar</button></form>
+</header>
+<main>
+  <div>
+    <div id="stage"><video id="v" autoplay playsinline muted></video><div id="over">Digite o código que aparece no celular e clique em Conectar.</div><span id="badge" hidden></span></div>
+  </div>
+  <aside>
+    <div class="panel">
+      <strong id="st">Desconectado</strong>
+      <div class="meter"><i id="lvl"></i><b></b></div>
+      <p>Barra = movimento agora. Linha amarela = ponto de disparo.</p>
+      <div class="row" style="margin-top:10px"><button class="warn" id="silence" type="button">Silenciar</button><button class="bad" id="fire" type="button">Disparar</button></div>
+      <div class="row" style="margin-top:8px"><button id="full" type="button">Tela cheia</button></div>
+      <div class="check"><input type="checkbox" id="beep" checked><label for="beep">Bipe no PC quando disparar</label></div>
+    </div>
+    <div class="panel"><strong>Disparos</strong><ul id="log"><li><p>Nenhum desde que você abriu esta página.</p></li></ul></div>
+  </aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+$('code').value=(location.hash.slice(1)||store.get('verCode','')).toLowerCase().replace(/[^a-z0-9]/g,'');
+$('beep').checked=store.get('verBeep','1')==='1';
+$('beep').onchange=()=>store.set('verBeep',$('beep').checked?'1':'0');
+
+let peer=null,conn=null,call=null,retry=null,lastData=0,openedAt=0,gotVideo=false,count=0,ac=null;
+const st=t=>{$('st').textContent=t};
+const over=t=>{$('over').textContent=t;$('over').hidden=!t};
+function badge(live,t){$('badge').hidden=!t;$('badge').textContent=t||'';$('badge').classList.toggle('live',live)}
+
+function beep(){
+  if(!$('beep').checked||!ac)return;
+  try{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.frequency.value=880;g.gain.setValueAtTime(.3,t);g.gain.setValueAtTime(0,t+.15);g.gain.setValueAtTime(.3,t+.25);g.gain.setValueAtTime(0,t+.4);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.45)}catch(e){}
+}
+document.addEventListener('pointerdown',()=>{try{ac=ac||new AudioContext();ac.resume()}catch(e){}},{capture:true});
+
+function cleanup(){
+  clearTimeout(retry);
+  try{call?.close()}catch(e){}try{conn?.close()}catch(e){}try{peer?.destroy()}catch(e){}
+  peer=conn=call=null;gotVideo=false;
+}
+function lost(msg){
+  cleanup();$('v').srcObject=null;badge(false,'');
+  st('Desconectado');over(msg+' Tentando de novo em 5 s…');
+  retry=setTimeout(connect,5000);
+}
+function connect(){
+  const code=$('code').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+  if(!code){over('Digite o código que aparece no celular.');return}
+  if(!window.Peer){over('Não carregou o módulo de transmissão. Verifique a internet e recarregue.');return}
+  store.set('verCode',code);history.replaceState(null,'','#'+code);
+  cleanup();st('Conectando…');over('Procurando o celular…');
+  peer=new Peer({debug:0});
+  peer.on('open',()=>{
+    conn=peer.connect('vigia-viveiro-'+code,{reliable:true});
+    conn.on('open',()=>{openedAt=lastData=Date.now();st('Conectado');over('Conectado. Esperando o vídeo…')});
+    conn.on('data',onData);
+    conn.on('close',()=>lost('O celular desconectou.'));
+    conn.on('error',()=>lost('A conexão com o celular caiu.'));
+  });
+  peer.on('call',c=>{
+    try{call?.close()}catch(e){}
+    call=c;c.answer();
+    c.on('stream',s=>{$('v').srcObject=s;$('v').play().catch(()=>{});gotVideo=true;over('');badge(true,'Ao vivo')});
+  });
+  peer.on('error',e=>{
+    if(e.type==='peer-unavailable')lost('Celular não encontrado. A vigilância está ligada nele, com esse código e a opção “Transmitir” marcada?');
+    else lost('Erro de conexão ('+e.type+').');
+  });
+}
+function onData(d){
+  lastData=Date.now();if(!d)return;
+  if(d.t==='nivel'){
+    $('lvl').style.width=Math.min(100,d.s/(d.sens||1)*50)+'%';
+    $('lvl').style.background=d.s>=d.sens?'var(--bad)':'var(--go)';
+    st(d.st||'Conectado');
+  }else if(d.t==='disparo'){
+    count++;
+    $('stage').classList.add('alarm');setTimeout(()=>$('stage').classList.remove('alarm'),3000);beep();
+    const log=$('log');if(count===1)log.innerHTML='';
+    const li=document.createElement('li'),img=document.createElement('img'),sp=document.createElement('span');
+    li.dataset.id=d.id;
+    if(d.img){img.src=URL.createObjectURL(new Blob([d.img],{type:'image/jpeg'}));img.onclick=()=>window.open(img.src,'_blank');li.append(img)}
+    sp.textContent=d.time+(d.score?' · movimento '+(+d.score).toFixed(1)+'%':' · manual');
+    li.append(sp);log.prepend(li);
+    while(log.children.length>50){const o=log.lastChild.querySelector('img');if(o)URL.revokeObjectURL(o.src);log.lastChild.remove()}
+  }else if(d.t==='som'){
+    const li=$('log').querySelector('li[data-id="'+d.id+'"] span');
+    if(li){li.textContent+=' · '+d.r;if(String(d.r).startsWith('sem som'))li.style.color='var(--bad)'}
+  }else if(d.t==='parou'){
+    lost('A vigilância foi parada no celular.');
+  }
+}
+setInterval(()=>{ /* vigia a conexão */
+  if(!conn||!conn.open)return;
+  if(Date.now()-lastData>10000){lost('O celular parou de responder (tela apagou ou sem internet?).');return}
+  if(!gotVideo&&Date.now()-openedAt>6000){openedAt=Date.now();try{conn.send({t:'video'})}catch(e){}}
+},2000);
+
+$('f').onsubmit=e=>{e.preventDefault();connect()};
+$('silence').onclick=()=>{try{conn?.open&&conn.send({t:'silenciar'})}catch(e){}};
+$('fire').onclick=()=>{try{conn?.open&&conn.send({t:'disparar'})}catch(e){}};
+$('full').onclick=()=>{const s=$('stage');(s.requestFullscreen||s.webkitRequestFullscreen)?.call(s)};
+if($('code').value)connect();
+}
+</script>
+</body>
+</html>

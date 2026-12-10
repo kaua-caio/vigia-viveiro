@@ -90,6 +90,14 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
     <p>Tempo pra você se afastar sem disparar o alarme.</p>
   </div>
 
+  <div class="panel">
+    <h2>Acompanhar pelo PC</h2>
+    <div class="check"><input type="checkbox" id="share" checked><label for="share">Transmitir a câmera ao vivo</label></div>
+    <label for="code">Código de acesso</label>
+    <div class="row"><input type="text" id="code" autocomplete="off"><button id="newCode" type="button">Novo</button></div>
+    <p>No PC, abra <a id="viewLink" href="ver.html" target="_blank" rel="noopener" style="color:var(--go)">kaua-caio.github.io/vigia-viveiro/ver.html</a> e digite o código. Só quem tiver o código assiste.</p>
+  </div>
+
   <details class="panel">
     <summary>Avisar também outro celular (opcional)</summary>
     <div class="check"><input type="checkbox" id="push"><label for="push">Enviar foto pelo app ntfy</label></div>
@@ -107,12 +115,15 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
   <div id="cam"><video id="v" playsinline muted autoplay></video><div id="flash"></div><span id="status">Calibrando…</span></div>
   <div class="meter"><i id="lvl"></i><b id="thr"></b></div>
   <p>Barra = movimento agora. Linha amarela = ponto de disparo. <span id="torchInfo"></span></p>
+  <p><span id="audInfo"></span> <span id="shareInfo"></span></p>
+  <button class="go" id="tap" type="button" style="margin-top:10px;background:var(--bad);color:#fff" hidden>O celular pausou o som. Toque aqui pra reativar</button>
   <button class="go" id="silence" type="button" style="margin-top:10px;background:var(--warn)" hidden>Silenciar alarme</button>
   <div class="row" style="margin-top:10px"><button id="fire" type="button">Disparar agora</button><button class="stop" id="stop" type="button">Parar vigilância</button></div>
   <div class="panel"><strong>Disparos</strong><ul id="log"><li><p>Nenhum ainda.</p></li></ul></div>
 </section>
 </main>
 
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -120,13 +131,16 @@ const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},
 const rnd=()=>'viveiro-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,8);
 
 /* ---------- configurações ---------- */
-const F=['kind','dur','vol','sens','cool','arm','topic'],C=['awake','push','torch','fast'];
+const F=['kind','dur','vol','sens','cool','arm','topic','code'],C=['awake','push','torch','fast','share'];
 const key=k=>['sens','dur','cool'].includes(k)?k+'2':k; /* chaves novas: padrões mudaram */
-$('topic').value=rnd();
+const newCode=()=>{const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';const r=crypto.getRandomValues(new Uint8Array(8));for(const x of r)s+=a[x%a.length];return s};
+$('topic').value=rnd();$('code').value=newCode();
 F.forEach(k=>{const v=store.get(key(k),null);if(v!==null)$(k).value=v});
 C.forEach(k=>{const v=store.get(k,null);if(v!==null)$(k).checked=v==='1'});
 function sync(){
   $('topic').value=$('topic').value.trim().replace(/[^A-Za-z0-9_-]/g,'');
+  $('code').value=$('code').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+  $('viewLink').href='ver.html#'+$('code').value;
   F.forEach(k=>store.set(key(k),$(k).value));C.forEach(k=>store.set(k,$(k).checked?'1':'0'));
   $('durV').textContent=$('dur').value+' s';$('volV').textContent=$('vol').value+'%';
   $('sensV').textContent=(+$('sens').value).toLocaleString('pt-BR',{minimumFractionDigits:1})+'%';$('coolV').textContent=$('cool').value+' s';
@@ -136,6 +150,7 @@ function sync(){
 }
 document.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',sync));
 $('newTopic').onclick=()=>{$('topic').value=rnd();sync()};
+$('newCode').onclick=()=>{$('code').value=newCode();sync()};
 sync();
 
 /* ---------- arquivo de som próprio (IndexedDB) ---------- */
@@ -146,16 +161,56 @@ let customBuf=null,customRaw=null;
 loadFile().then(f=>{if(f){customRaw=f.buf;$('fileName').textContent='Escolhido: '+f.name}}).catch(()=>{});
 $('file').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
-  customRaw=await f.arrayBuffer();customBuf=null;
+  customRaw=await f.arrayBuffer();customBuf=null;if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl=''}
   $('fileName').textContent='Escolhido: '+f.name;
   try{await saveFile(f.name,customRaw)}catch(err){$('fileName').textContent+=' (não foi salvo pra próxima vez)'}
 };
 
 /* ---------- áudio ---------- */
-let ac=null,master=null,keep=null,playing=[];
-async function audioOn(){
-  if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.connect(ac.destination)}
-  if(ac.state!=='running')await ac.resume();
+/* O alarme toca por um elemento <audio> (o Android trata como mídia normal e é mais estável
+   com Bluetooth). O Web Audio fica só pro sinal que mantém a caixinha acordada e como reserva. */
+let ac=null,keep=null,wa=[],stopT=null,fileUrl='',wavCache={key:'',url:''};
+const player=new Audio();player.preload='auto';
+
+function synth(ctx,dest,kind,sec,t){
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.connect(g).connect(dest);g.gain.setValueAtTime(.9,t);
+  if(kind==='sirene'){
+    o.type='square';
+    for(let i=0;i<sec*2;i++){o.frequency.setValueAtTime(1500,t+i*.5);o.frequency.linearRampToValueAtTime(3000,t+i*.5+.45)}
+  }else if(kind==='apito'){
+    o.type='sine';o.frequency.value=4200;
+    for(let i=0;i<sec*4;i++){g.gain.setValueAtTime(.9,t+i*.25);g.gain.setValueAtTime(.05,t+i*.25+.18)}
+  }else{
+    o.type='square';o.frequency.value=2600;
+    for(let i=0;i<sec*8;i++){g.gain.setValueAtTime(.9,t+i*.125);g.gain.setValueAtTime(0,t+i*.125+.06)}
+  }
+  o.start(t);o.stop(t+sec);return o;
+}
+function toWav(buf){
+  const d=buf.getChannelData(0),n=d.length,v=new DataView(new ArrayBuffer(44+n*2)),sr=buf.sampleRate;
+  const s=(o,str)=>{for(let i=0;i<str.length;i++)v.setUint8(o+i,str.charCodeAt(i))};
+  s(0,'RIFF');v.setUint32(4,36+n*2,true);s(8,'WAVE');s(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);s(36,'data');v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){const x=Math.max(-1,Math.min(1,d[i]));v.setInt16(44+i*2,x*32767,true)}
+  return new Blob([v],{type:'audio/wav'});
+}
+async function soundUrl(kind,sec){
+  if(kind==='arquivo'){
+    if(!customRaw)throw new Error('nenhum arquivo de som escolhido');
+    if(!fileUrl)fileUrl=URL.createObjectURL(new Blob([customRaw]));
+    return fileUrl;
+  }
+  const key=kind+sec;if(wavCache.key===key)return wavCache.url;
+  const sr=44100,off=new OfflineAudioContext(1,sr*sec,sr);
+  synth(off,off.destination,kind,sec,0);
+  const url=URL.createObjectURL(toWav(await off.startRendering()));
+  if(wavCache.url)URL.revokeObjectURL(wavCache.url);
+  wavCache={key,url};return url;
+}
+async function ensureAc(){
+  if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();ac.onstatechange=audioStatus}
+  if(ac.state!=='running')await Promise.race([ac.resume(),new Promise(r=>setTimeout(r,800))]);
 }
 function keepAwake(on){
   if(keep){try{keep.stop()}catch(e){}keep=null}
@@ -163,31 +218,46 @@ function keepAwake(on){
   const o=ac.createOscillator(),g=ac.createGain();
   o.frequency.value=30;g.gain.value=.004;o.connect(g).connect(ac.destination);o.start();keep=o;
 }
-function stopAlarm(){playing.forEach(n=>{try{n.stop()}catch(e){}});playing=[]}
+function stopAlarm(){clearTimeout(stopT);try{player.pause()}catch(e){}wa.forEach(n=>{try{n.stop()}catch(e){}});wa=[]}
+/* devolve um texto dizendo se tocou, pra aparecer no histórico */
 async function alarm(){
-  await audioOn();stopAlarm();
-  const sec=+$('dur').value,t=ac.currentTime+.05,kind=$('kind').value;
-  master.gain.value=$('vol').value/100;
-  if(kind==='arquivo'){
-    if(!customRaw){$('msg').textContent='Escolha um arquivo de som primeiro.';return}
-    if(!customBuf){try{customBuf=await ac.decodeAudioData(customRaw.slice(0))}catch(e){$('msg').textContent='Não consegui ler esse arquivo de áudio.';return}}
-    const s=ac.createBufferSource();s.buffer=customBuf;s.loop=true;s.connect(master);s.start(t);s.stop(t+sec);playing.push(s);return;
+  stopAlarm();
+  const sec=+$('dur').value,kind=$('kind').value,vol=$('vol').value/100;
+  let url;
+  try{url=await soundUrl(kind,sec)}catch(e){return 'sem som: '+e.message}
+  try{
+    player.src=url;player.loop=kind==='arquivo';player.volume=vol;player.muted=false;
+    await player.play();
+    stopT=setTimeout(()=>{try{player.pause()}catch(e){}},sec*1000);
+    return 'som ok';
+  }catch(e1){
+    try{ /* reserva: Web Audio */
+      await ensureAc();
+      if(ac.state!=='running')throw new Error('som pausado pelo celular');
+      const g=ac.createGain();g.gain.value=vol;g.connect(ac.destination);
+      if(kind==='arquivo'){
+        if(!customBuf)customBuf=await ac.decodeAudioData(customRaw.slice(0));
+        const s=ac.createBufferSource();s.buffer=customBuf;s.loop=true;s.connect(g);s.start();s.stop(ac.currentTime+sec);wa.push(s);
+      }else wa.push(synth(ac,g,kind,sec,ac.currentTime+.05));
+      return 'som ok (reserva)';
+    }catch(e2){needTap(true);return 'sem som: '+(e2.message||e1.message)}
   }
-  const o=ac.createOscillator(),g=ac.createGain();
-  o.connect(g).connect(master);g.gain.setValueAtTime(1,t);
-  if(kind==='sirene'){
-    o.type='square';
-    for(let i=0;i<sec*2;i++){o.frequency.setValueAtTime(1500,t+i*.5);o.frequency.linearRampToValueAtTime(3000,t+i*.5+.45)}
-  }else if(kind==='apito'){
-    o.type='sine';o.frequency.value=4200;
-    for(let i=0;i<sec*4;i++){g.gain.setValueAtTime(1,t+i*.25);g.gain.setValueAtTime(.05,t+i*.25+.18)}
-  }else{
-    o.type='square';o.frequency.value=2600;
-    for(let i=0;i<sec*8;i++){g.gain.setValueAtTime(1,t+i*.125);g.gain.setValueAtTime(0,t+i*.125+.06)}
-  }
-  o.start(t);o.stop(t+sec);playing.push(o);
 }
-$('testSound').onclick=async()=>{$('msg').textContent='';try{await alarm()}catch(e){$('msg').textContent='Erro no som: '+e.message}};
+/* desbloqueia o <audio> durante um toque do usuário */
+async function unlock(){
+  try{await ensureAc()}catch(e){}
+  try{player.src=await soundUrl($('kind').value==='arquivo'&&!customRaw?'sirene':$('kind').value,+$('dur').value);player.muted=true;await player.play();player.pause();player.muted=false}catch(e){player.muted=false}
+  if(stream&&$('awake').checked&&!keep)keepAwake(true);
+  audioStatus();
+}
+function needTap(on){$('tap').hidden=!on}
+function audioStatus(){
+  const el=$('audInfo');if(!el)return;
+  const ok=!ac||ac.state==='running';
+  el.textContent=ok?'Som: pronto.':'Som: pausado pelo celular.';
+  if(!ok&&stream)needTap(true);
+}
+$('testSound').onclick=async()=>{$('msg').textContent='Tocando…';await unlock();$('msg').textContent='Teste: '+await alarm()};
 
 /* ---------- aviso opcional pelo ntfy ---------- */
 async function notify(blob,text){
@@ -246,20 +316,23 @@ function snapshot(){
 }
 
 async function trigger(score){
-  last=Date.now();count++;
-  const blob=await snapshot(); /* foto antes do flash, pra não sair estourada */
+  count++;
   const sec=+$('dur').value;
+  /* trava a detecção já, antes de qualquer espera, pra não disparar duas vezes seguidas */
   last=Date.now()+sec*1000; /* a pausa entre alarmes conta a partir do fim do alarme */
   pauseUntil=Date.now()+sec*1000+(hasTorch&&$('torch').checked?700:200); /* o flash muda a imagem: não detecta enquanto pisca */
+  const somP=alarm().catch(e=>'sem som: '+e.message); /* som primeiro: é o que importa */
   $('flash').classList.add('on');$('silence').hidden=false;
   clearTimeout(endT);endT=setTimeout(endAlarm,sec*1000);
-  alarm().catch(()=>{});
+  const blob=await snapshot(); /* foto antes do flash começar a piscar */
   blinkTorch(sec);
   const time=new Date().toLocaleTimeString('pt-BR');
   const log=$('log');if(count===1)log.innerHTML='';
   const li=document.createElement('li'),img=document.createElement('img'),sp=document.createElement('span');
   img.src=URL.createObjectURL(blob);sp.textContent=time+(score?' · movimento '+score.toFixed(1)+'%':' · manual');
   li.append(img,sp);log.prepend(li);
+  somP.then(r=>{sp.textContent+=' · '+r;if(r.startsWith('sem som'))sp.style.color='var(--bad)';broadcast({t:'som',id:count,r})});
+  if(viewers.size){try{broadcast({t:'disparo',id:count,time,score,img:await blob.arrayBuffer()})}catch(e){}}
   while(log.children.length>20){const old=log.lastChild.querySelector('img');if(old)URL.revokeObjectURL(old.src);log.lastChild.remove()}
   if($('push').checked&&$('topic').value){
     try{await notify(blob,'Detectado as '+time);sp.textContent+=' · enviado'}catch(e){sp.textContent+=' · falha ao enviar'}
@@ -271,7 +344,7 @@ function tick(){
   cx.drawImage(v,0,0,W,H);
   const d=cx.getImageData(0,0,W,H).data,n=W*H,g=new Float32Array(n);
   for(let i=0;i<n;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
-  if(Date.now()<pauseUntil){bg=null;hits=0;$('status').textContent='Alarme!';$('lvl').style.width='0';return}
+  if(Date.now()<pauseUntil){bg=null;hits=0;$('status').textContent='Alarme!';$('lvl').style.width='0';broadcast({t:'nivel',s:0,sens:+$('sens').value,st:'Alarme!'});return}
   if(!bg){bg=g;return}
   /* compensa mudança geral de luz (nuvem, flash de longe) tirando a média da diferença */
   let mean=0;for(let i=0;i<n;i++)mean+=g[i]-bg[i];mean/=n;
@@ -281,15 +354,63 @@ function tick(){
   $('lvl').style.width=Math.min(100,score/sens*50)+'%';
   $('lvl').style.background=score>=sens?'var(--bad)':'var(--go)';
   const left=Math.ceil((armAt-Date.now())/1000);
-  if(left>0){$('status').textContent='Armando em '+left+' s';hits=0;return}
+  if(left>0){$('status').textContent='Armando em '+left+' s';hits=0;broadcast({t:'nivel',s:score,sens,st:'Armando em '+left+' s'});return}
   $('status').textContent='Vigiando · '+count+' disparo(s)';
+  broadcast({t:'nivel',s:score,sens,st:$('status').textContent});
   hits=score>=sens?hits+1:0;
   if(hits>=($('fast').checked?1:2)&&Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
 }
 
+/* ---------- transmissão ao vivo pro PC (WebRTC via PeerJS) ---------- */
+let peer=null,retryT=null;const viewers=new Map();
+const shareMsg=t=>{$('shareInfo').textContent=t};
+function broadcast(m){viewers.forEach(v=>{try{if(v.conn.open)v.conn.send(m)}catch(e){}})}
+function viewersChanged(){
+  const n=viewers.size;
+  if(peer&&!peer.disconnected)shareMsg(n?'PC: '+n+' assistindo.':'PC: aguardando (código '+$('code').value+').');
+}
+function callViewer(id){
+  const v=viewers.get(id);if(!v||!stream)return;
+  try{v.call?.close()}catch(e){}
+  v.call=peer.call(id,stream);
+}
+function startShare(){
+  if(!$('share').checked||!$('code').value)return;
+  if(!window.Peer){shareMsg('PC: não carregou o módulo de transmissão (sem internet?).');return}
+  shareMsg('PC: conectando…');
+  peer=new Peer('vigia-viveiro-'+$('code').value,{debug:0});
+  peer.on('open',viewersChanged);
+  peer.on('connection',conn=>{
+    conn.on('open',()=>{
+      viewers.set(conn.peer,{conn,call:null});callViewer(conn.peer);
+      conn.send({t:'oi',count,sens:+$('sens').value,torch:hasTorch});
+      viewersChanged();
+    });
+    conn.on('data',d=>{
+      if(!d||!stream)return;
+      if(d.t==='silenciar')$('silence').click();
+      else if(d.t==='disparar')trigger(0);
+      else if(d.t==='video')callViewer(conn.peer); /* PC pediu o vídeo de novo */
+    });
+    const bye=()=>{const v=viewers.get(conn.peer);try{v?.call?.close()}catch(e){}viewers.delete(conn.peer);viewersChanged()};
+    conn.on('close',bye);conn.on('error',bye);
+  });
+  peer.on('disconnected',()=>{shareMsg('PC: sem conexão, tentando de novo…');clearTimeout(retryT);retryT=setTimeout(()=>{try{peer&&!peer.destroyed&&peer.reconnect()}catch(e){}},3000)});
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id')shareMsg('PC: esse código já está em uso por outro aparelho. Pare e gere um código novo.');
+    else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error'){shareMsg('PC: sem conexão, tentando de novo…');clearTimeout(retryT);retryT=setTimeout(()=>{stopShare();if(stream)startShare()},5000)}
+    else if(e.type!=='peer-unavailable')shareMsg('PC: erro ('+e.type+').');
+  });
+}
+function stopShare(){
+  clearTimeout(retryT);
+  viewers.forEach(v=>{try{v.call?.close();v.conn.close()}catch(e){}});viewers.clear();
+  try{peer?.destroy()}catch(e){}peer=null;shareMsg('');
+}
+
 $('start').onclick=async()=>{
   $('msg').textContent='';
-  try{await audioOn();keepAwake($('awake').checked)}catch(e){}
+  await unlock();keepAwake($('awake').checked);
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}},audio:false});
   }catch(e){$('msg').textContent='Sem acesso à câmera: '+e.message;return}
@@ -298,7 +419,18 @@ $('start').onclick=async()=>{
   $('v').srcObject=stream;bg=null;hits=0;pauseUntil=0;armAt=Date.now()+$('arm').value*1000;
   $('setup').hidden=true;$('run').hidden=false;window.scrollTo(0,0);
   wake();timer=setInterval(tick,250);
+  needTap(false);audioStatus();startShare();
+  clearInterval(watch);
+  watch=setInterval(async()=>{ /* se o celular pausar o som, tenta religar sozinho */
+    if(!stream)return;
+    if(ac&&ac.state!=='running'){await ensureAc();if(ac.state==='running')keepAwake($('awake').checked)}
+    if($('awake').checked&&!keep&&ac?.state==='running')keepAwake(true);
+    audioStatus();if(!ac||ac.state==='running')needTap(false);
+  },3000);
 };
+let watch=null;
+$('tap').onclick=async()=>{await unlock();keepAwake($('awake').checked);if(!ac||ac.state==='running')needTap(false)};
+document.addEventListener('pointerdown',()=>{if(stream&&ac&&ac.state!=='running')unlock()});
 let endT=null;
 function endAlarm(){
   clearTimeout(endT);clearInterval(blink);blink=null;setTorch(false);stopAlarm();
@@ -311,7 +443,8 @@ $('silence').onclick=()=>{
 };
 $('fire').onclick=()=>trigger(0);
 $('stop').onclick=()=>{
-  clearInterval(timer);endAlarm();keepAwake(false);
+  clearInterval(timer);clearInterval(watch);endAlarm();keepAwake(false);needTap(false);
+  broadcast({t:'parou'});stopShare();
   stream?.getTracks().forEach(t=>t.stop());stream=null;
   try{lock?.release()}catch(e){}
   $('run').hidden=true;$('setup').hidden=false;
