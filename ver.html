@@ -122,7 +122,15 @@ function connect(){
   peer=new Peer({debug:0});
   peer.on('open',()=>{
     conn=peer.connect('vigia-viveiro-'+code,{reliable:true});
-    conn.on('open',()=>{openedAt=lastData=Date.now();st('Conectado');over('Conectado. Esperando o vídeo…')});
+    conn.on('open',()=>{
+      openedAt=lastData=Date.now();st('Conectado');over('Conectado. Esperando o vídeo…');
+      gotCfg=false;clearTimeout(cfgT);
+      cfgT=setTimeout(()=>{ /* sem ajustes em 4 s: pede de novo; mais 4 s sem resposta = versão antiga */
+        if(gotCfg)return;
+        send({t:'config'});
+        cfgT=setTimeout(()=>{if(!gotCfg)oldPhone()},4000);
+      },4000);
+    });
     conn.on('data',onData);
     conn.on('close',()=>lost('O celular desconectou.'));
     conn.on('error',()=>lost('A conexão com o celular caiu.'));
@@ -163,7 +171,11 @@ function onData(d){
   }else if(d.t==='som'){
     const li=$('log').querySelector('li[data-id="'+d.id+'"] span');
     if(li){li.textContent+=' · '+d.r;if(String(d.r).startsWith('sem som'))li.style.color='var(--bad)'}
+  }else if(d.t==='oi'){
+    oldPhone(); /* só a versão antiga do celular manda 'oi' */
   }else if(d.t==='cfg'){
+    gotCfg=true;clearTimeout(cfgT);
+    if(!(d.ver>=VERSAO_MIN)){oldPhone();return}
     showCfg(d);
   }else if(d.t==='resultado'){
     $('remoteMsg').textContent=d.r;
@@ -229,8 +241,14 @@ const send=m=>{try{if(conn?.open){conn.send(m);return true}}catch(e){}$('remoteM
     el.id=id;el.disabled=true;box.append(el);
   });
 })();
-let remoteArmed=true;
+let remoteArmed=true,gotCfg=false,cfgT=null;
+const VERSAO_MIN=6;
+function oldPhone(){
+  cfgOff();
+  $('remoteMsg').textContent='O celular está com uma versão antiga da página, que não aceita controle pelo PC. No celular: segure “desbloquear” 3 s, toque em Parar vigilância, recarregue a página (puxe a tela pra baixo) e inicie de novo. Se continuar, espere uns 10 min e recarregue outra vez.';
+}
 function showCfg(d){
+  if($('remoteMsg').textContent.startsWith('O celular está com uma versão antiga'))$('remoteMsg').textContent='';
   SCHEMA.forEach(f=>{
     if(!f.k||!(f.k in d.v))return;
     const el=$('c_'+f.k);el.disabled=false;

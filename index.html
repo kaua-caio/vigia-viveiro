@@ -153,6 +153,7 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 
   <p class="msg" id="msg"></p>
   <button class="go" id="start" type="button" style="margin-top:8px">Iniciar vigilância</button>
+  <p style="text-align:center;font-size:13px">Versão <span id="verNum"></span></p>
 </section>
 
 <section id="run" hidden>
@@ -670,11 +671,12 @@ function startShare(){
 }
 /* ---------- controle remoto pelo PC ---------- */
 /* só estes ajustes podem ser mudados pelo PC (código, transmissão e tela ficam de fora: derrubariam a conexão) */
+const VERSAO=6; /* sobe a cada mudança no protocolo com o PC */
 const REMOTE=['kind','dur','vol','awake','torch','sens','fast','cool','night','nightLight','micSend','micTrig','micSens','push','topic'];
 function cfgMsg(){
   const v={};
   REMOTE.forEach(k=>{const el=$(k);v[k]=el.type==='checkbox'?el.checked:el.value});
-  return {t:'cfg',v,armed,count,torchAvail:hasTorch,night,file:$('fileName').textContent.replace(/^Escolhido: /,'')};
+  return {t:'cfg',ver:VERSAO,v,armed,count,torchAvail:hasTorch,night,file:$('fileName').textContent.replace(/^Escolhido: /,'')};
 }
 function sendCfg(){broadcast(cfgMsg())}
 function pcNote(t){
@@ -791,6 +793,7 @@ $('stop').onclick=()=>{
   $('fsHint').hidden=true;
   $('run').hidden=true;$('setup').hidden=false;
 };
+$('verNum').textContent=VERSAO;
 /* mudanças feitas no próprio celular aparecem no PC */
 document.querySelectorAll('#setup input,#setup select').forEach(el=>el.addEventListener('change',()=>{if(running)sendCfg()}));
 }
