@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1a14">
+<title>Vigia do Viveiro</title>
+<style>
+:root{--bg:#0f1a14;--panel:#17251d;--line:#2a3d31;--ink:#eef3ef;--mute:#9db3a4;--go:#3ddc84;--warn:#ffb020;--bad:#ff5252}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-left)) 40px}
+h1{font-size:28px;line-height:1.1;margin:8px 0 4px}
+h2{font-size:18px;margin:0 0 4px}
+p{margin:6px 0;color:var(--mute)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input[type=text],select{width:100%;font-size:16px;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0b130e;color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--go);height:32px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1 1 auto}
+button{font:600 16px system-ui,sans-serif;min-height:48px;padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:#22352a;color:var(--ink);cursor:pointer}
+button.go{background:var(--go);color:#062312;border:0;font-size:18px;width:100%}
+button.stop{background:var(--bad);color:#fff;border:0}
+.check{display:flex;gap:10px;align-items:center;margin-top:14px}
+.check input{width:22px;height:22px;accent-color:var(--go);flex:none}
+.check label{margin:0}
+.val{float:right;color:var(--go);font-variant-numeric:tabular-nums}
+#cam{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3;margin-top:14px}
+#cam video{width:100%;height:100%;object-fit:cover;display:block}
+#flash{position:absolute;inset:0;border:6px solid var(--bad);opacity:0;transition:opacity .2s;pointer-events:none}
+#flash.on{opacity:1}
+#status{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.65);padding:4px 12px;border-radius:20px;font-size:15px;font-weight:600}
+.meter{height:14px;background:#0b130e;border-radius:7px;overflow:hidden;position:relative;margin-top:10px}
+.meter i{display:block;height:100%;width:0;background:var(--go);transition:width .15s}
+.meter b{position:absolute;top:0;bottom:0;width:2px;background:var(--warn)}
+#log{list-style:none;padding:0;margin:0}
+#log li{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+#log img{width:96px;border-radius:8px}
+code{background:#0b130e;padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
+ol{padding-left:20px;color:var(--mute)}
+.msg{min-height:1.5em;color:var(--warn)}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+</style>
+</head>
+<body>
+<main>
+<h1>Vigia do Viveiro</h1>
+<p>Deixe este celular apontado pro viveiro, ligado na caixinha de som. Quando algo se mexer, ele dispara o alarme.</p>
+
+<section id="setup">
+  <div class="panel">
+    <h2>Som do alarme</h2>
+    <label for="kind">Tipo de som</label>
+    <select id="kind">
+      <option value="sirene">Sirene</option>
+      <option value="apito">Apito agudo</option>
+      <option value="bipes">Bipes rápidos</option>
+      <option value="arquivo">Arquivo meu (ex.: latido de cachorro)</option>
+    </select>
+    <div id="fileBox" hidden>
+      <label for="file">Arquivo de áudio</label>
+      <input type="file" id="file" accept="audio/*">
+      <p id="fileName">Nenhum arquivo escolhido.</p>
+    </div>
+    <label for="dur">Duração <span class="val" id="durV"></span></label>
+    <input type="range" id="dur" min="2" max="20" step="1" value="5">
+    <label for="vol">Volume <span class="val" id="volV"></span></label>
+    <input type="range" id="vol" min="10" max="100" step="5" value="100">
+    <div class="check"><input type="checkbox" id="awake" checked><label for="awake">Manter a caixinha acordada</label></div>
+    <p>Toca um sinal inaudível sem parar pra caixinha Bluetooth não desligar sozinha.</p>
+    <div class="row" style="margin-top:12px"><button id="testSound" type="button">Testar som</button></div>
+    <p>Coloque o volume do celular e da caixinha no máximo antes de começar.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Detecção</h2>
+    <label for="sens">Sensibilidade <span class="val" id="sensV"></span></label>
+    <input type="range" id="sens" min="1" max="30" step="1" value="6">
+    <p>Menor = dispara com movimentos menores. Gato perto da câmera: 4 a 8.</p>
+    <label for="cool">Pausa entre alarmes <span class="val" id="coolV"></span></label>
+    <input type="range" id="cool" min="5" max="300" step="5" value="20">
+    <label for="arm">Começar a vigiar depois de <span class="val" id="armV"></span></label>
+    <input type="range" id="arm" min="0" max="120" step="5" value="20">
+    <p>Tempo pra você se afastar sem disparar o alarme.</p>
+  </div>
+
+  <details class="panel">
+    <summary>Avisar também outro celular (opcional)</summary>
+    <div class="check"><input type="checkbox" id="push"><label for="push">Enviar foto pelo app ntfy</label></div>
+    <label for="topic">Canal (o mesmo no app ntfy do outro celular)</label>
+    <div class="row"><input type="text" id="topic" autocomplete="off"><button id="newTopic" type="button">Novo</button></div>
+    <p>No outro celular: instale o <b>ntfy</b>, toque em + e assine <code id="topicShow"></code>. Quem souber o nome do canal vê as fotos, então use um nome difícil.</p>
+    <div class="row"><button id="testPush" type="button">Enviar teste</button></div>
+  </details>
+
+  <p class="msg" id="msg"></p>
+  <button class="go" id="start" type="button" style="margin-top:8px">Iniciar vigilância</button>
+</section>
+
+<section id="run" hidden>
+  <div id="cam"><video id="v" playsinline muted autoplay></video><div id="flash"></div><span id="status">Calibrando…</span></div>
+  <div class="meter"><i id="lvl"></i><b id="thr"></b></div>
+  <p>Barra = movimento agora. Linha amarela = ponto de disparo.</p>
+  <div class="row" style="margin-top:10px"><button id="fire" type="button">Disparar agora</button><button class="stop" id="stop" type="button">Parar</button></div>
+  <div class="panel"><strong>Disparos</strong><ul id="log"><li><p>Nenhum ainda.</p></li></ul></div>
+</section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const rnd=()=>'viveiro-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,8);
+
+/* ---------- configurações ---------- */
+const F=['kind','dur','vol','sens','cool','arm','topic'],C=['awake','push'];
+$('topic').value=rnd();
+F.forEach(k=>{const v=store.get(k,null);if(v!==null)$(k).value=v});
+C.forEach(k=>{const v=store.get(k,null);if(v!==null)$(k).checked=v==='1'});
+function sync(){
+  $('topic').value=$('topic').value.trim().replace(/[^A-Za-z0-9_-]/g,'');
+  F.forEach(k=>store.set(k,$(k).value));C.forEach(k=>store.set(k,$(k).checked?'1':'0'));
+  $('durV').textContent=$('dur').value+' s';$('volV').textContent=$('vol').value+'%';
+  $('sensV').textContent=$('sens').value+'%';$('coolV').textContent=$('cool').value+' s';
+  $('armV').textContent=$('arm').value+' s';$('topicShow').textContent=$('topic').value;
+  $('fileBox').hidden=$('kind').value!=='arquivo';
+  $('thr').style.left=Math.min(100,$('sens').value*2)+'%';
+}
+document.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',sync));
+$('newTopic').onclick=()=>{$('topic').value=rnd();sync()};
+sync();
+
+/* ---------- arquivo de som próprio (IndexedDB) ---------- */
+const idb=()=>new Promise((ok,no)=>{const r=indexedDB.open('vigia',1);r.onupgradeneeded=()=>r.result.createObjectStore('som');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function saveFile(name,buf){const db=await idb();return new Promise((ok,no)=>{const t=db.transaction('som','readwrite');t.objectStore('som').put({name,buf},'x');t.oncomplete=ok;t.onerror=()=>no(t.error)})}
+async function loadFile(){const db=await idb();return new Promise(ok=>{const r=db.transaction('som').objectStore('som').get('x');r.onsuccess=()=>ok(r.result||null);r.onerror=()=>ok(null)})}
+let customBuf=null,customRaw=null;
+loadFile().then(f=>{if(f){customRaw=f.buf;$('fileName').textContent='Escolhido: '+f.name}}).catch(()=>{});
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  customRaw=await f.arrayBuffer();customBuf=null;
+  $('fileName').textContent='Escolhido: '+f.name;
+  try{await saveFile(f.name,customRaw)}catch(err){$('fileName').textContent+=' (não foi salvo pra próxima vez)'}
+};
+
+/* ---------- áudio ---------- */
+let ac=null,master=null,keep=null,playing=[];
+async function audioOn(){
+  if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.connect(ac.destination)}
+  if(ac.state!=='running')await ac.resume();
+}
+function keepAwake(on){
+  if(keep){try{keep.stop()}catch(e){}keep=null}
+  if(!on||!ac)return;
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.frequency.value=30;g.gain.value=.004;o.connect(g).connect(ac.destination);o.start();keep=o;
+}
+function stopAlarm(){playing.forEach(n=>{try{n.stop()}catch(e){}});playing=[]}
+async function alarm(){
+  await audioOn();stopAlarm();
+  const sec=+$('dur').value,t=ac.currentTime+.05,kind=$('kind').value;
+  master.gain.value=$('vol').value/100;
+  if(kind==='arquivo'){
+    if(!customRaw){$('msg').textContent='Escolha um arquivo de som primeiro.';return}
+    if(!customBuf){try{customBuf=await ac.decodeAudioData(customRaw.slice(0))}catch(e){$('msg').textContent='Não consegui ler esse arquivo de áudio.';return}}
+    const s=ac.createBufferSource();s.buffer=customBuf;s.loop=true;s.connect(master);s.start(t);s.stop(t+sec);playing.push(s);return;
+  }
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.connect(g).connect(master);g.gain.setValueAtTime(1,t);
+  if(kind==='sirene'){
+    o.type='square';
+    for(let i=0;i<sec*2;i++){o.frequency.setValueAtTime(1500,t+i*.5);o.frequency.linearRampToValueAtTime(3000,t+i*.5+.45)}
+  }else if(kind==='apito'){
+    o.type='sine';o.frequency.value=4200;
+    for(let i=0;i<sec*4;i++){g.gain.setValueAtTime(1,t+i*.25);g.gain.setValueAtTime(.05,t+i*.25+.18)}
+  }else{
+    o.type='square';o.frequency.value=2600;
+    for(let i=0;i<sec*8;i++){g.gain.setValueAtTime(1,t+i*.125);g.gain.setValueAtTime(0,t+i*.125+.06)}
+  }
+  o.start(t);o.stop(t+sec);playing.push(o);
+}
+$('testSound').onclick=async()=>{$('msg').textContent='';try{await alarm()}catch(e){$('msg').textContent='Erro no som: '+e.message}};
+
+/* ---------- aviso opcional pelo ntfy ---------- */
+async function notify(blob,text){
+  const h={'Title':'Movimento no viveiro','Tags':'cat,warning','Priority':'urgent'};
+  let body=text;if(blob){h['Filename']='viveiro.jpg';h['Message']=text;body=blob}
+  const r=await fetch('https://ntfy.sh/'+encodeURIComponent($('topic').value),{method:'PUT',headers:h,body});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+}
+$('testPush').onclick=async()=>{
+  $('msg').textContent='Enviando…';
+  try{await notify(null,'Teste do Vigia do Viveiro');$('msg').textContent='Enviado. Confira o outro celular.'}
+  catch(e){$('msg').textContent='Falhou: '+e.message}
+};
+
+/* ---------- câmera e detecção ---------- */
+const W=80,H=60,cv=document.createElement('canvas');cv.width=W;cv.height=H;
+const cx=cv.getContext('2d',{willReadFrequently:true});
+const shot=document.createElement('canvas');
+let stream=null,timer=null,bg=null,hits=0,last=0,armAt=0,lock=null,count=0;
+
+async function wake(){try{lock=await navigator.wakeLock?.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(stream&&document.visibilityState==='visible')wake()});
+
+function snapshot(){
+  const v=$('v');shot.width=640;shot.height=Math.round(640*v.videoHeight/v.videoWidth)||480;
+  shot.getContext('2d').drawImage(v,0,0,shot.width,shot.height);
+  return new Promise(r=>shot.toBlob(r,'image/jpeg',.7));
+}
+
+async function trigger(score){
+  last=Date.now();count++;
+  $('flash').classList.add('on');setTimeout(()=>$('flash').classList.remove('on'),1500);
+  alarm().catch(()=>{});
+  const blob=await snapshot();
+  const time=new Date().toLocaleTimeString('pt-BR');
+  const log=$('log');if(count===1)log.innerHTML='';
+  const li=document.createElement('li'),img=document.createElement('img'),sp=document.createElement('span');
+  img.src=URL.createObjectURL(blob);sp.textContent=time+(score?' · movimento '+score.toFixed(1)+'%':' · manual');
+  li.append(img,sp);log.prepend(li);
+  while(log.children.length>20){const old=log.lastChild.querySelector('img');if(old)URL.revokeObjectURL(old.src);log.lastChild.remove()}
+  if($('push').checked&&$('topic').value){
+    try{await notify(blob,'Detectado as '+time);sp.textContent+=' · enviado'}catch(e){sp.textContent+=' · falha ao enviar'}
+  }
+}
+
+function tick(){
+  const v=$('v');if(v.readyState<2)return;
+  cx.drawImage(v,0,0,W,H);
+  const d=cx.getImageData(0,0,W,H).data,n=W*H,g=new Float32Array(n);
+  for(let i=0;i<n;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
+  if(!bg){bg=g;return}
+  let changed=0;
+  for(let i=0;i<n;i++){if(Math.abs(g[i]-bg[i])>28)changed++;bg[i]=bg[i]*.85+g[i]*.15}
+  const score=changed/n*100,sens=+$('sens').value;
+  $('lvl').style.width=Math.min(100,score*2)+'%';
+  $('lvl').style.background=score>=sens?'var(--bad)':'var(--go)';
+  const left=Math.ceil((armAt-Date.now())/1000);
+  if(left>0){$('status').textContent='Armando em '+left+' s';hits=0;return}
+  $('status').textContent='Vigiando · '+count+' disparo(s)';
+  hits=score>=sens?hits+1:0;
+  if(hits>=2&&Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
+}
+
+$('start').onclick=async()=>{
+  $('msg').textContent='';
+  try{await audioOn();keepAwake($('awake').checked)}catch(e){}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}},audio:false});
+  }catch(e){$('msg').textContent='Sem acesso à câmera: '+e.message;return}
+  $('v').srcObject=stream;bg=null;hits=0;armAt=Date.now()+$('arm').value*1000;
+  $('setup').hidden=true;$('run').hidden=false;window.scrollTo(0,0);
+  wake();timer=setInterval(tick,250);
+};
+$('fire').onclick=()=>trigger(0);
+$('stop').onclick=()=>{
+  clearInterval(timer);stopAlarm();keepAwake(false);
+  stream?.getTracks().forEach(t=>t.stop());stream=null;
+  try{lock?.release()}catch(e){}
+  $('run').hidden=true;$('setup').hidden=false;
+};
+}
+</script>
+</body>
+</html>
