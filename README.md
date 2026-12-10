@@ -22,3 +22,7 @@ A transmissão é direta entre os aparelhos (WebRTC, via [PeerJS](https://peerjs
 ## Controle total pelo PC
 
 Na página `ver.html`, o painel **Controle do celular** mostra e muda os ajustes do celular na hora (som, duração, volume, flash, sensibilidade, pausa, visão noturna, lanterna, microfone), pausa e retoma a vigilância, testa som e flash, reabre a câmera e manda um arquivo de som (até 5 MB) pra virar o alarme. Os ajustes ficam salvos no celular.
+
+## Inteligência artificial
+
+Com a IA ligada (padrão), o movimento não dispara sozinho: ele só faz a IA olhar mais rápido. O alarme toca quando a IA reconhece gato ou cachorro (pessoa é opcional). Usa o modelo COCO-SSD do TensorFlow.js, que roda no próprio celular, de graça; nenhuma imagem sai do aparelho. O PC mostra os quadrados do que a IA reconheceu. Limitação: o modelo não reconhece gambá nem rato.

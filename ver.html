@@ -21,6 +21,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:16p
 @media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
 #stage{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:calc(100vh - 120px);width:100%}
 #stage video{width:100%;height:100%;object-fit:contain;display:block}
+#aiOverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #stage.alarm{outline:6px solid var(--bad);outline-offset:-6px}
 #stage video.night{filter:brightness(var(--nb,2)) contrast(1.35) grayscale(1) sepia(1) hue-rotate(65deg) saturate(2.2)}
 #over{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute);font-size:18px}
@@ -56,7 +57,7 @@ button:disabled,input:disabled,select:disabled{opacity:.5;cursor:not-allowed}
 </header>
 <main>
   <div>
-    <div id="stage"><video id="v" autoplay playsinline muted></video><div id="over">Digite o código que aparece no celular e clique em Conectar.</div><span id="badge" hidden></span></div>
+    <div id="stage"><video id="v" autoplay playsinline muted></video><canvas id="aiOverlay"></canvas><div id="over">Digite o código que aparece no celular e clique em Conectar.</div><span id="badge" hidden></span></div>
   </div>
   <aside>
     <div class="panel">
@@ -73,6 +74,7 @@ button:disabled,input:disabled,select:disabled{opacity:.5;cursor:not-allowed}
       <div class="row" style="margin-top:8px"><button id="armBtn" type="button" disabled>Pausar vigilância</button></div>
       <div class="row" style="margin-top:8px"><button data-a="testarSom" type="button" disabled>Testar som</button><button data-a="testarFlash" type="button" disabled>Testar flash</button></div>
       <div class="row" style="margin-top:8px"><button data-a="reabrirCamera" type="button" disabled>Reabrir câmera</button></div>
+      <p id="aiNow"></p>
       <p id="remoteMsg" aria-live="polite"></p>
       <div id="cfg"><p>Conecte pra ver os ajustes do celular.</p></div>
       <label class="field" for="sendFile">Mandar arquivo de som pro celular</label>
@@ -177,6 +179,8 @@ function onData(d){
     gotCfg=true;clearTimeout(cfgT);
     if(!(d.ver>=VERSAO_MIN)){oldPhone();return}
     showCfg(d);
+  }else if(d.t==='ia'){
+    aiBoxes=Array.isArray(d.b)?d.b:[];aiSeenAt=Date.now();drawOverlay();
   }else if(d.t==='resultado'){
     $('remoteMsg').textContent=d.r;
   }else if(d.t==='parou'){
@@ -207,6 +211,12 @@ const SCHEMA=[
   {g:'Visão noturna'},
   {k:'night',l:'Modo',t:'select',o:[['auto','Automático'],['on','Sempre ligado'],['off','Desligado']]},
   {k:'nightLight',l:'Lanterna acesa quando escurecer',t:'check'},
+  {g:'Inteligência artificial'},
+  {k:'aiMode',l:'Como disparar',t:'select',o:[['on','IA: só se reconhecer o bicho'],['off','Sem IA: qualquer movimento']]},
+  {k:'aiCat',l:'Gato',t:'check'},
+  {k:'aiDog',l:'Cachorro',t:'check'},
+  {k:'aiPerson',l:'Pessoa',t:'check'},
+  {k:'aiConf',l:'Certeza mínima da IA',t:'range',min:30,max:90,step:5,u:'%'},
   {g:'Microfone'},
   {k:'micSend',l:'Mandar o som pro PC',t:'check'},
   {k:'micTrig',l:'Disparar por barulho',t:'check'},
@@ -248,6 +258,7 @@ function oldPhone(){
   $('remoteMsg').textContent='O celular está com uma versão antiga da página, que não aceita controle pelo PC. No celular: segure “desbloquear” 3 s, toque em Parar vigilância, recarregue a página (puxe a tela pra baixo) e inicie de novo. Se continuar, espere uns 10 min e recarregue outra vez.';
 }
 function showCfg(d){
+  $('aiNow').textContent=d.v&&d.v.aiMode==='off'?'IA desligada no celular: dispara com qualquer movimento.':d.ai==='pronta'?'IA do celular: ligada.':d.ai==='carregando'?'IA do celular: carregando…':d.ai?'IA do celular: indisponível, usando só movimento.':'';
   if($('remoteMsg').textContent.startsWith('O celular está com uma versão antiga'))$('remoteMsg').textContent='';
   SCHEMA.forEach(f=>{
     if(!f.k||!(f.k in d.v))return;
@@ -274,6 +285,30 @@ $('sendFile').onchange=async e=>{
   $('remoteMsg').textContent='Enviando “'+f.name+'”…';
   send({t:'arquivo',name:f.name,buf:await f.arrayBuffer()});
 };
+
+/* ---------- quadrados da IA ---------- */
+const AI_PT={cat:'gato',dog:'cachorro',person:'pessoa',bird:'pássaro'};
+let aiBoxes=[],aiSeenAt=0;
+function drawOverlay(){
+  const cv=$('aiOverlay'),v=$('v'),r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+  cv.width=Math.round(r.width*dpr);cv.height=Math.round(r.height*dpr);
+  const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,r.width,r.height);
+  if(!aiBoxes.length||!v.videoWidth)return;
+  const vr=v.videoWidth/v.videoHeight,er=r.width/r.height;
+  let dw,dh;if(vr<=er){dh=r.height;dw=dh*vr}else{dw=r.width;dh=dw/vr} /* object-fit: contain */
+  const ox=(r.width-dw)/2,oy=(r.height-dh)/2;
+  c.lineWidth=3;c.font='600 15px system-ui,sans-serif';c.textBaseline='bottom';
+  aiBoxes.forEach(b=>{
+    if(![b.x,b.y,b.w,b.h,b.s].every(Number.isFinite))return;
+    const x=ox+b.x*dw,y=oy+b.y*dh,col=b.t?'#ff5252':'#5ab0ff';
+    c.strokeStyle=col;c.strokeRect(x,y,b.w*dw,b.h*dh);
+    const txt=(AI_PT[b.c]||'?')+' '+Math.round(b.s*100)+'%',tw=c.measureText(txt).width+10;
+    c.fillStyle=col;c.fillRect(x-1.5,Math.max(0,y-22),tw,22);
+    c.fillStyle='#fff';c.fillText(txt,x+4,Math.max(22,y)-3);
+  });
+}
+setInterval(()=>{if(aiBoxes.length&&Date.now()-aiSeenAt>2500){aiBoxes=[];drawOverlay()}},1000);
+window.addEventListener('resize',drawOverlay);
 
 let wantAudio=store.get('verAudio','0')==='1';
 function audioBtn(){

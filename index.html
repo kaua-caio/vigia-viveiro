@@ -33,6 +33,7 @@ button.stop{background:var(--bad);color:#fff;border:0}
 #run{position:fixed;inset:0;z-index:10;background:#000;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 #run video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 #run video.night{filter:brightness(var(--nb,2)) contrast(1.35) grayscale(1) sepia(1) hue-rotate(65deg) saturate(2.2)}
+#aiOverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #flash{position:absolute;inset:0;border:8px solid var(--bad);opacity:0;transition:opacity .2s;pointer-events:none}
 #flash.on{opacity:1}
 #top{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;flex-wrap:wrap;padding:calc(env(safe-area-inset-top,0px) + 12px) 12px 0}
@@ -119,6 +120,23 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
   </div>
 
   <div class="panel">
+    <h2>Inteligência artificial</h2>
+    <label for="aiMode">Como disparar</label>
+    <select id="aiMode">
+      <option value="on">IA: só dispara se reconhecer o bicho</option>
+      <option value="off">Sem IA: dispara com qualquer movimento</option>
+    </select>
+    <p>A IA roda no próprio celular (gratuita, nenhuma imagem sai dele). Baixa um modelo de uns 6 MB na primeira vez.</p>
+    <label>O que dispara o alarme</label>
+    <div class="check"><input type="checkbox" id="aiCat" checked><label for="aiCat">Gato</label></div>
+    <div class="check"><input type="checkbox" id="aiDog" checked><label for="aiDog">Cachorro</label></div>
+    <div class="check"><input type="checkbox" id="aiPerson"><label for="aiPerson">Pessoa</label></div>
+    <label for="aiConf">Certeza mínima da IA <span class="val" id="aiConfV"></span></label>
+    <input type="range" id="aiConf" min="30" max="90" step="5" value="50">
+    <p>Menor = dispara mais fácil, mas erra mais. Esta IA não reconhece gambá nem rato: se o problema também for esses, use “Sem IA”.</p>
+  </div>
+
+  <div class="panel">
     <h2>Microfone</h2>
     <div class="check"><input type="checkbox" id="micSend" checked><label for="micSend">Mandar o som do viveiro pro PC</label></div>
     <div class="check"><input type="checkbox" id="micTrig"><label for="micTrig">Disparar o alarme por barulho também</label></div>
@@ -158,8 +176,9 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 
 <section id="run" hidden>
   <video id="v" playsinline muted autoplay></video>
+  <canvas id="aiOverlay"></canvas>
   <div id="flash"></div>
-  <div id="top"><span id="status">Calibrando…</span><span id="nightTag" class="tag" hidden>Visão noturna</span></div>
+  <div id="top"><span id="status">Calibrando…</span><span id="nightTag" class="tag" hidden>Visão noturna</span><span id="aiTag" class="tag" hidden></span></div>
   <div id="fsHint" hidden>Toque na tela pra voltar à tela cheia</div>
   <div id="bottom">
     <div class="meter"><i id="lvl"></i><b id="thr"></b></div>
@@ -186,7 +205,7 @@ const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},
 const rnd=()=>'viveiro-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,8);
 
 /* ---------- configurações ---------- */
-const F=['kind','dur','vol','sens','cool','arm','topic','code','night','micSens'],C=['awake','push','torch','fast','share','nightLight','kiosk','micSend','micTrig'];
+const F=['kind','dur','vol','sens','cool','arm','topic','code','night','micSens','aiMode','aiConf'],C=['awake','push','torch','fast','share','nightLight','kiosk','micSend','micTrig','aiCat','aiDog','aiPerson'];
 const key=k=>['sens','dur','cool'].includes(k)?k+'2':k; /* chaves novas: padrões mudaram */
 const newCode=()=>{const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';const r=crypto.getRandomValues(new Uint8Array(8));for(const x of r)s+=a[x%a.length];return s};
 $('topic').value=rnd();$('code').value=newCode();
@@ -199,7 +218,7 @@ function sync(){
   F.forEach(k=>store.set(key(k),$(k).value));C.forEach(k=>store.set(k,$(k).checked?'1':'0'));
   $('durV').textContent=$('dur').value+' s';$('volV').textContent=$('vol').value+'%';
   $('sensV').textContent=(+$('sens').value).toLocaleString('pt-BR',{minimumFractionDigits:1})+'%';$('coolV').textContent=$('cool').value+' s';
-  $('armV').textContent=$('arm').value+' s';$('micSensV').textContent='+'+$('micSens').value+' dB';$('topicShow').textContent=$('topic').value;
+  $('armV').textContent=$('arm').value+' s';$('micSensV').textContent='+'+$('micSens').value+' dB';$('aiConfV').textContent=$('aiConf').value+'%';$('topicShow').textContent=$('topic').value;
   $('fileBox').hidden=$('kind').value!=='arquivo';
   $('thr').style.left='50%';
 }
@@ -416,15 +435,16 @@ function blinkTorch(sec){
 async function wake(){try{lock=await navigator.wakeLock?.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(stream&&document.visibilityState==='visible')wake()});
 
-function snapshot(){
+function snapshot(boxes){
   const v=$('v');shot.width=640;shot.height=Math.round(640*v.videoHeight/v.videoWidth)||480;
   const sc=shot.getContext('2d');
   sc.filter=night?'brightness('+(v.style.getPropertyValue('--nb')||2)+') contrast(1.35) grayscale(1) sepia(1) hue-rotate(65deg) saturate(2.2)':'none';
   sc.drawImage(v,0,0,shot.width,shot.height);sc.filter='none';
+  if(boxes&&boxes.length)paintBoxes(sc,boxes,0,0,shot.width,shot.height); /* foto com o que a IA viu */
   return new Promise(r=>shot.toBlob(r,'image/jpeg',.7));
 }
 
-async function trigger(score,why){
+async function trigger(score,why,boxes){
   count++;
   const sec=+$('dur').value;
   /* trava a detecção já, antes de qualquer espera, pra não disparar duas vezes seguidas */
@@ -433,7 +453,7 @@ async function trigger(score,why){
   const somP=alarm().catch(e=>'sem som: '+e.message); /* som primeiro: é o que importa */
   $('flash').classList.add('on');$('silence').hidden=false;
   clearTimeout(endT);endT=setTimeout(endAlarm,sec*1000);
-  const blob=await snapshot(); /* foto antes do flash começar a piscar */
+  const blob=await snapshot(boxes); /* foto antes do flash começar a piscar */
   blinkTorch(sec);
   const time=new Date().toLocaleTimeString('pt-BR');
   const log=$('log');if(count===1)log.innerHTML='';
@@ -457,6 +477,7 @@ function tick(){
   if(!tr||tr.readyState!=='live'){bg=null;hits=0;$('status').textContent='Câmera caiu, reabrindo…';return} /* imagem preta não é movimento */
   if(v.readyState<2){$('status').textContent='Esperando imagem da câmera…';return}
   if(!hasRVFC)lastVTAt=Date.now(); /* sem contador de quadros: não dá pra saber se congelou */
+  aiTick();
   cx.drawImage(v,0,0,W,H);
   const d=cx.getImageData(0,0,W,H).data,n=W*H,g=new Float32Array(n);
   for(let i=0;i<n;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
@@ -491,7 +512,10 @@ function tick(){
   $('status').textContent=(armed?'Vigiando':'Pausado pelo PC')+' · '+count+' disparo(s)';
   broadcast({t:'nivel',s:score,sens,st:$('status').textContent,n:night?+v.style.getPropertyValue('--nb')||2:0});
   hits=score>=sens&&armed?hits+1:0;
-  if(hits>=($('fast').checked?1:2)&&Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
+  if(hits>=($('fast').checked?1:2)){
+    if(aiOn()&&aiModel){hits=0;motionUntil=Date.now()+4000} /* com IA: movimento só faz a IA olhar mais rápido */
+    else if(Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
+  }
 }
 
 /* ---------- visão noturna ---------- */
@@ -532,6 +556,89 @@ function setLight(on){
     setTimeout(()=>{if(running&&night&&$('nightLight').checked&&hasTorch&&!lightOn)setLight(true)},5000);
   },15*60*1000);
 }
+
+/* ---------- IA: reconhece gato, cachorro e pessoa (COCO-SSD, roda no celular) ---------- */
+const AI_PT={cat:'gato',dog:'cachorro',person:'pessoa',bird:'pássaro'};
+let aiModel=null,aiState='desligada',aiBusy=false,aiNext=0,motionUntil=0,aiBoxes=[],aiLoadP=null,aiHits=0,aiSeenAt=0;
+const aiCv=document.createElement('canvas');
+const aiOn=()=>$('aiMode').value==='on';
+function aiTargets(){const s=new Set();if($('aiCat').checked)s.add('cat');if($('aiDog').checked)s.add('dog');if($('aiPerson').checked)s.add('person');return s}
+function aiInfo(){
+  const t=!aiOn()?'':aiState==='pronta'?'IA ligada':aiState==='carregando'?'IA carregando… (usando só movimento)':'IA indisponível: usando só movimento';
+  $('aiTag').hidden=!t;$('aiTag').textContent=t;
+  $('aiTag').style.color=aiState==='pronta'?'':'var(--warn)';
+}
+function loadScript(src){
+  return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('sem internet pra baixar a IA'));document.head.append(s)});
+}
+function loadAI(){
+  if(aiModel)return Promise.resolve(aiModel);
+  if(aiLoadP)return aiLoadP;
+  aiState='carregando';aiInfo();
+  aiLoadP=(async()=>{
+    try{
+      if(!window.tf)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
+      if(!window.cocoSsd)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+      try{await tf.setBackend('webgl')}catch(e){}
+      await tf.ready();
+      aiModel=await cocoSsd.load({base:'lite_mobilenet_v2'});
+      aiState='pronta';
+    }catch(e){aiModel=null;aiState='indisponível'}
+    aiLoadP=null;aiInfo();sendCfg();
+    return aiModel;
+  })();
+  return aiLoadP;
+}
+function aiFrame(){
+  const v=$('v'),w=480,h=Math.round(480*v.videoHeight/v.videoWidth)||360;
+  aiCv.width=w;aiCv.height=h;
+  const c=aiCv.getContext('2d');
+  c.filter=night?'brightness('+(v.style.getPropertyValue('--nb')||2)+') contrast(1.25)':'none'; /* de noite a IA vê a imagem clareada */
+  c.drawImage(v,0,0,w,h);c.filter='none';
+  return aiCv;
+}
+async function aiTick(){
+  if(!running||!aiOn()||!aiModel||aiBusy)return;
+  const now=Date.now();
+  if(now<aiNext||now<pauseUntil)return;
+  aiBusy=true;aiNext=now+(now<motionUntil?250:1000); /* olha 4x/s quando algo se mexe, 1x/s parado */
+  try{
+    const f=aiFrame(),W=f.width,H=f.height,tg=aiTargets(),conf=$('aiConf').value/100;
+    const preds=await aiModel.detect(f,6,.3);
+    aiBoxes=preds.filter(p=>AI_PT[p.class]).map(p=>({c:p.class,s:p.score,x:p.bbox[0]/W,y:p.bbox[1]/H,w:p.bbox[2]/W,h:p.bbox[3]/H,t:tg.has(p.class)&&p.score>=conf}));
+    aiSeenAt=Date.now();
+    drawOverlay($('aiOverlay'),$('v'),aiBoxes,'cover');
+    broadcast({t:'ia',b:aiBoxes});
+    const hit=aiBoxes.filter(b=>b.t).sort((a,b)=>b.s-a.s)[0];
+    aiHits=hit?aiHits+1:0;
+    /* certeza alta dispara na hora; certeza média precisa aparecer 2 vezes seguidas */
+    if(hit&&armed&&Date.now()>armAt&&(hit.s>=.75||aiHits>=2)&&Date.now()-last>$('cool').value*1000){
+      aiHits=0;trigger(0,'IA: '+AI_PT[hit.c]+' '+Math.round(hit.s*100)+'%',aiBoxes);
+    }
+  }catch(e){}
+  aiBusy=false;
+}
+/* desenha os quadrados da IA por cima do vídeo (fit = 'cover' no celular, 'contain' no PC) */
+function drawOverlay(cv,v,boxes,fit){
+  const r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+  cv.width=Math.round(r.width*dpr);cv.height=Math.round(r.height*dpr);
+  const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,r.width,r.height);
+  if(!boxes.length||!v.videoWidth)return;
+  const vr=v.videoWidth/v.videoHeight,er=r.width/r.height;
+  let dw,dh;if((fit==='cover')===(vr>er)){dh=r.height;dw=dh*vr}else{dw=r.width;dh=dw/vr}
+  paintBoxes(c,boxes,(r.width-dw)/2,(r.height-dh)/2,dw,dh);
+}
+function paintBoxes(c,boxes,ox,oy,dw,dh){
+  c.lineWidth=3;c.font='600 15px system-ui,sans-serif';c.textBaseline='bottom';
+  boxes.forEach(b=>{
+    const x=ox+b.x*dw,y=oy+b.y*dh,col=b.t?'#ff5252':'#5ab0ff';
+    c.strokeStyle=col;c.strokeRect(x,y,b.w*dw,b.h*dh);
+    const txt=(AI_PT[b.c]||b.c)+' '+Math.round(b.s*100)+'%',tw=c.measureText(txt).width+10;
+    c.fillStyle=col;c.fillRect(x-1.5,Math.max(0,y-22),tw,22);
+    c.fillStyle='#fff';c.fillText(txt,x+4,Math.max(22,y)-3);
+  });
+}
+setInterval(()=>{if(aiBoxes.length&&Date.now()-aiSeenAt>2500){aiBoxes=[];drawOverlay($('aiOverlay'),$('v'),[],'cover')}},1000);
 
 /* ---------- microfone ---------- */
 let mic=null,micAn=null,micBuf=null,micAmb=-60,micHits=0,micTrigs=[];
@@ -671,12 +778,12 @@ function startShare(){
 }
 /* ---------- controle remoto pelo PC ---------- */
 /* só estes ajustes podem ser mudados pelo PC (código, transmissão e tela ficam de fora: derrubariam a conexão) */
-const VERSAO=6; /* sobe a cada mudança no protocolo com o PC */
-const REMOTE=['kind','dur','vol','awake','torch','sens','fast','cool','night','nightLight','micSend','micTrig','micSens','push','topic'];
+const VERSAO=7; /* sobe a cada mudança no protocolo com o PC */
+const REMOTE=['kind','dur','vol','awake','torch','sens','fast','cool','night','nightLight','micSend','micTrig','micSens','push','topic','aiMode','aiCat','aiDog','aiPerson','aiConf'];
 function cfgMsg(){
   const v={};
   REMOTE.forEach(k=>{const el=$(k);v[k]=el.type==='checkbox'?el.checked:el.value});
-  return {t:'cfg',ver:VERSAO,v,armed,count,torchAvail:hasTorch,night,file:$('fileName').textContent.replace(/^Escolhido: /,'')};
+  return {t:'cfg',ver:VERSAO,v,armed,count,torchAvail:hasTorch,night,ai:aiState,file:$('fileName').textContent.replace(/^Escolhido: /,'')};
 }
 function sendCfg(){broadcast(cfgMsg())}
 function pcNote(t){
@@ -702,6 +809,7 @@ async function remoteSet(k,v){
   else if(k==='nightLight'){if(night)setLight(el.checked&&hasTorch)}
   else if(k==='night')nightVotes=0;
   else if(k==='micSend'||k==='micTrig'){await openMic();viewers.forEach((_,id)=>callViewer(id))}
+  else if(k==='aiMode'){aiHits=0;aiBoxes=[];drawOverlay($('aiOverlay'),$('v'),[],'cover');aiInfo();if(aiOn()&&running)loadAI()}
   sendCfg();
 }
 async function remoteAction(a,conn){
@@ -752,6 +860,7 @@ $('start').onclick=async()=>{
   $('start').disabled=false;$('start').textContent='Iniciar vigilância';
   running=true;armed=true;pauseUntil=0;armAt=Date.now()+$('arm').value*1000;
   $('lockBtn').hidden=!kiosk();setLocked(kiosk());
+  aiHits=0;motionUntil=0;aiInfo();if(aiOn())loadAI();
   $('setup').hidden=true;$('run').hidden=false;window.scrollTo(0,0);
   wake();clearInterval(timer);timer=setInterval(tick,250);
   needTap(false);audioStatus();startShare();
@@ -786,7 +895,7 @@ $('stop').onclick=()=>{
   clearInterval(timer);clearInterval(watch);endAlarm();keepAwake(false);needTap(false);
   broadcast({t:'parou'});stopShare();
   running=false;armed=true;setLight(false);night=false;$('v').classList.remove('night');$('nightTag').hidden=true;
-  closeMic();stopCam();
+  closeMic();aiBoxes=[];drawOverlay($('aiOverlay'),$('v'),[],'cover');$('aiTag').hidden=true;stopCam();
   try{lock?.release()}catch(e){}
   try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
   try{screen.orientation?.unlock?.()}catch(e){}
