@@ -64,11 +64,13 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
       <p id="fileName">Nenhum arquivo escolhido.</p>
     </div>
     <label for="dur">Duração <span class="val" id="durV"></span></label>
-    <input type="range" id="dur" min="2" max="20" step="1" value="5">
+    <input type="range" id="dur" min="1" max="20" step="1" value="3">
     <label for="vol">Volume <span class="val" id="volV"></span></label>
     <input type="range" id="vol" min="10" max="100" step="5" value="100">
     <div class="check"><input type="checkbox" id="awake" checked><label for="awake">Manter a caixinha acordada</label></div>
     <p>Toca um sinal inaudível sem parar pra caixinha Bluetooth não desligar sozinha.</p>
+    <div class="check"><input type="checkbox" id="torch" checked><label for="torch">Piscar o flash do celular junto</label></div>
+    <p>Funciona no Chrome do Android. No iPhone o navegador não deixa controlar o flash.</p>
     <div class="row" style="margin-top:12px"><button id="testSound" type="button">Testar som</button></div>
     <p>Coloque o volume do celular e da caixinha no máximo antes de começar.</p>
   </div>
@@ -76,10 +78,13 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
   <div class="panel">
     <h2>Detecção</h2>
     <label for="sens">Sensibilidade <span class="val" id="sensV"></span></label>
-    <input type="range" id="sens" min="1" max="30" step="1" value="6">
-    <p>Menor = dispara com movimentos menores. Gato perto da câmera: 4 a 8.</p>
+    <input type="range" id="sens" min="0.2" max="15" step="0.1" value="1.5">
+    <p>Quanto da imagem precisa mudar pra disparar. Menor = mais sensível. Gato longe da câmera: 0,5 a 1,5%. Se disparar sozinho com vento ou sombra, aumente.</p>
+    <div class="check"><input type="checkbox" id="fast" checked><label for="fast">Disparar no primeiro sinal de movimento</label></div>
+    <p>Mais rápido, mas pode disparar mais à toa. Desligado, ele espera confirmar o movimento por meio segundo.</p>
     <label for="cool">Pausa entre alarmes <span class="val" id="coolV"></span></label>
-    <input type="range" id="cool" min="5" max="300" step="5" value="20">
+    <input type="range" id="cool" min="0" max="120" step="1" value="5">
+    <p>Tempo depois que o alarme termina até poder disparar de novo.</p>
     <label for="arm">Começar a vigiar depois de <span class="val" id="armV"></span></label>
     <input type="range" id="arm" min="0" max="120" step="5" value="20">
     <p>Tempo pra você se afastar sem disparar o alarme.</p>
@@ -101,8 +106,9 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 <section id="run" hidden>
   <div id="cam"><video id="v" playsinline muted autoplay></video><div id="flash"></div><span id="status">Calibrando…</span></div>
   <div class="meter"><i id="lvl"></i><b id="thr"></b></div>
-  <p>Barra = movimento agora. Linha amarela = ponto de disparo.</p>
-  <div class="row" style="margin-top:10px"><button id="fire" type="button">Disparar agora</button><button class="stop" id="stop" type="button">Parar</button></div>
+  <p>Barra = movimento agora. Linha amarela = ponto de disparo. <span id="torchInfo"></span></p>
+  <button class="go" id="silence" type="button" style="margin-top:10px;background:var(--warn)" hidden>Silenciar alarme</button>
+  <div class="row" style="margin-top:10px"><button id="fire" type="button">Disparar agora</button><button class="stop" id="stop" type="button">Parar vigilância</button></div>
   <div class="panel"><strong>Disparos</strong><ul id="log"><li><p>Nenhum ainda.</p></li></ul></div>
 </section>
 </main>
@@ -114,18 +120,19 @@ const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},
 const rnd=()=>'viveiro-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,8);
 
 /* ---------- configurações ---------- */
-const F=['kind','dur','vol','sens','cool','arm','topic'],C=['awake','push'];
+const F=['kind','dur','vol','sens','cool','arm','topic'],C=['awake','push','torch','fast'];
+const key=k=>['sens','dur','cool'].includes(k)?k+'2':k; /* chaves novas: padrões mudaram */
 $('topic').value=rnd();
-F.forEach(k=>{const v=store.get(k,null);if(v!==null)$(k).value=v});
+F.forEach(k=>{const v=store.get(key(k),null);if(v!==null)$(k).value=v});
 C.forEach(k=>{const v=store.get(k,null);if(v!==null)$(k).checked=v==='1'});
 function sync(){
   $('topic').value=$('topic').value.trim().replace(/[^A-Za-z0-9_-]/g,'');
-  F.forEach(k=>store.set(k,$(k).value));C.forEach(k=>store.set(k,$(k).checked?'1':'0'));
+  F.forEach(k=>store.set(key(k),$(k).value));C.forEach(k=>store.set(k,$(k).checked?'1':'0'));
   $('durV').textContent=$('dur').value+' s';$('volV').textContent=$('vol').value+'%';
-  $('sensV').textContent=$('sens').value+'%';$('coolV').textContent=$('cool').value+' s';
+  $('sensV').textContent=(+$('sens').value).toLocaleString('pt-BR',{minimumFractionDigits:1})+'%';$('coolV').textContent=$('cool').value+' s';
   $('armV').textContent=$('arm').value+' s';$('topicShow').textContent=$('topic').value;
   $('fileBox').hidden=$('kind').value!=='arquivo';
-  $('thr').style.left=Math.min(100,$('sens').value*2)+'%';
+  $('thr').style.left='50%';
 }
 document.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',sync));
 $('newTopic').onclick=()=>{$('topic').value=rnd();sync()};
@@ -196,10 +203,38 @@ $('testPush').onclick=async()=>{
 };
 
 /* ---------- câmera e detecção ---------- */
-const W=80,H=60,cv=document.createElement('canvas');cv.width=W;cv.height=H;
+const W=160,H=120,PIX=16,cv=document.createElement('canvas');cv.width=W;cv.height=H;
 const cx=cv.getContext('2d',{willReadFrequently:true});
 const shot=document.createElement('canvas');
-let stream=null,timer=null,bg=null,hits=0,last=0,armAt=0,lock=null,count=0;
+let stream=null,timer=null,bg=null,hits=0,last=0,armAt=0,lock=null,count=0,pauseUntil=0,hasTorch=false,blink=null;
+
+/* ---------- flash (lanterna) ---------- */
+const track=()=>stream?.getVideoTracks()[0];
+const torchOk=t=>{try{return !!t.getCapabilities?.().torch}catch(e){return false}};
+async function setTorch(on){try{await track()?.applyConstraints({advanced:[{torch:on}]})}catch(e){}}
+async function findTorchCamera(){
+  /* em celulares com várias câmeras traseiras, a escolhida pode não ter flash: procura uma que tenha */
+  if(torchOk(track()))return true;
+  let devs=[];try{devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput')}catch(e){return false}
+  const current=track()?.getSettings().deviceId;
+  for(const d of devs){
+    if(d.deviceId===current)continue;
+    let s=null;
+    try{s=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:d.deviceId},width:{ideal:1280}},audio:false})}catch(e){continue}
+    const t=s.getVideoTracks()[0];
+    if(torchOk(t)&&t.getSettings().facingMode!=='user'){stream.getTracks().forEach(x=>x.stop());stream=s;return true}
+    s.getTracks().forEach(x=>x.stop());
+  }
+  return false;
+}
+function blinkTorch(sec){
+  if(!$('torch').checked||!hasTorch)return;
+  clearInterval(blink);let on=false;const end=Date.now()+sec*1000;
+  blink=setInterval(()=>{
+    if(!stream||Date.now()>end){clearInterval(blink);blink=null;setTorch(false);return}
+    on=!on;setTorch(on);
+  },200);
+}
 
 async function wake(){try{lock=await navigator.wakeLock?.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(stream&&document.visibilityState==='visible')wake()});
@@ -212,9 +247,14 @@ function snapshot(){
 
 async function trigger(score){
   last=Date.now();count++;
-  $('flash').classList.add('on');setTimeout(()=>$('flash').classList.remove('on'),1500);
+  const blob=await snapshot(); /* foto antes do flash, pra não sair estourada */
+  const sec=+$('dur').value;
+  last=Date.now()+sec*1000; /* a pausa entre alarmes conta a partir do fim do alarme */
+  pauseUntil=Date.now()+sec*1000+(hasTorch&&$('torch').checked?700:200); /* o flash muda a imagem: não detecta enquanto pisca */
+  $('flash').classList.add('on');$('silence').hidden=false;
+  clearTimeout(endT);endT=setTimeout(endAlarm,sec*1000);
   alarm().catch(()=>{});
-  const blob=await snapshot();
+  blinkTorch(sec);
   const time=new Date().toLocaleTimeString('pt-BR');
   const log=$('log');if(count===1)log.innerHTML='';
   const li=document.createElement('li'),img=document.createElement('img'),sp=document.createElement('span');
@@ -231,17 +271,20 @@ function tick(){
   cx.drawImage(v,0,0,W,H);
   const d=cx.getImageData(0,0,W,H).data,n=W*H,g=new Float32Array(n);
   for(let i=0;i<n;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
+  if(Date.now()<pauseUntil){bg=null;hits=0;$('status').textContent='Alarme!';$('lvl').style.width='0';return}
   if(!bg){bg=g;return}
+  /* compensa mudança geral de luz (nuvem, flash de longe) tirando a média da diferença */
+  let mean=0;for(let i=0;i<n;i++)mean+=g[i]-bg[i];mean/=n;
   let changed=0;
-  for(let i=0;i<n;i++){if(Math.abs(g[i]-bg[i])>28)changed++;bg[i]=bg[i]*.85+g[i]*.15}
+  for(let i=0;i<n;i++){if(Math.abs(g[i]-bg[i]-mean)>PIX)changed++;bg[i]=bg[i]*.9+g[i]*.1}
   const score=changed/n*100,sens=+$('sens').value;
-  $('lvl').style.width=Math.min(100,score*2)+'%';
+  $('lvl').style.width=Math.min(100,score/sens*50)+'%';
   $('lvl').style.background=score>=sens?'var(--bad)':'var(--go)';
   const left=Math.ceil((armAt-Date.now())/1000);
   if(left>0){$('status').textContent='Armando em '+left+' s';hits=0;return}
   $('status').textContent='Vigiando · '+count+' disparo(s)';
   hits=score>=sens?hits+1:0;
-  if(hits>=2&&Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
+  if(hits>=($('fast').checked?1:2)&&Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
 }
 
 $('start').onclick=async()=>{
@@ -250,13 +293,25 @@ $('start').onclick=async()=>{
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}},audio:false});
   }catch(e){$('msg').textContent='Sem acesso à câmera: '+e.message;return}
-  $('v').srcObject=stream;bg=null;hits=0;armAt=Date.now()+$('arm').value*1000;
+  hasTorch=$('torch').checked?await findTorchCamera():false;
+  $('torchInfo').textContent=!$('torch').checked?'':hasTorch?'Flash: pronto.':'Flash: este celular/navegador não deixa controlar.';
+  $('v').srcObject=stream;bg=null;hits=0;pauseUntil=0;armAt=Date.now()+$('arm').value*1000;
   $('setup').hidden=true;$('run').hidden=false;window.scrollTo(0,0);
   wake();timer=setInterval(tick,250);
 };
+let endT=null;
+function endAlarm(){
+  clearTimeout(endT);clearInterval(blink);blink=null;setTorch(false);stopAlarm();
+  $('flash').classList.remove('on');$('silence').hidden=true;
+}
+$('silence').onclick=()=>{
+  endAlarm();
+  const now=Date.now();
+  pauseUntil=now+700;last=now; /* volta a vigiar logo, respeitando a pausa entre alarmes */
+};
 $('fire').onclick=()=>trigger(0);
 $('stop').onclick=()=>{
-  clearInterval(timer);stopAlarm();keepAwake(false);
+  clearInterval(timer);endAlarm();keepAwake(false);
   stream?.getTracks().forEach(t=>t.stop());stream=null;
   try{lock?.release()}catch(e){}
   $('run').hidden=true;$('setup').hidden=false;
