@@ -12,3 +12,9 @@ Abra pelo link do GitHub Pages no celular, toque em **Testar som**, depois em **
 No celular, deixe marcado **Transmitir a câmera ao vivo** e anote o código. No PC, abra `ver.html` (link na própria página) e digite o código: aparece o vídeo ao vivo, a barra de movimento, os disparos com foto e os botões Silenciar e Disparar.
 
 A transmissão é direta entre os aparelhos (WebRTC, via [PeerJS](https://peerjs.com/)); o servidor público do PeerJS só ajuda os dois a se encontrarem.
+
+## Tela cheia, visão noturna e microfone
+
+- **Tela cheia e bloqueio:** durante a vigilância a página ocupa a tela toda e o botão voltar não sai. Para parar, segure "desbloquear" por 3 s. Para abrir sempre em tela cheia, use "Adicionar à tela inicial" / "Instalar app" no Chrome. Para travar de vez, use a Fixação de app do Android.
+- **Visão noturna:** liga sozinha quando escurece; clareia a imagem, reduz o chiado e pede exposição máxima à câmera. Precisa de um pouco de luz. Opcionalmente deixa a lanterna acesa.
+- **Microfone:** manda o som pro PC e, se quiser, dispara o alarme por barulho. Barulho contínuo (chuva, vento) vira o novo normal depois de 2 disparos.

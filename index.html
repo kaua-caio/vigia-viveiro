@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1a14">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Vigia do Viveiro</title>
 <style>
 :root{--bg:#0f1a14;--panel:#17251d;--line:#2a3d31;--ink:#eef3ef;--mute:#9db3a4;--go:#3ddc84;--warn:#ffb020;--bad:#ff5252}
@@ -26,11 +30,22 @@ button.stop{background:var(--bad);color:#fff;border:0}
 .check input{width:22px;height:22px;accent-color:var(--go);flex:none}
 .check label{margin:0}
 .val{float:right;color:var(--go);font-variant-numeric:tabular-nums}
-#cam{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3;margin-top:14px}
-#cam video{width:100%;height:100%;object-fit:cover;display:block}
-#flash{position:absolute;inset:0;border:6px solid var(--bad);opacity:0;transition:opacity .2s;pointer-events:none}
+#run{position:fixed;inset:0;z-index:10;background:#000;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#run video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+#run video.night{filter:brightness(var(--nb,2)) contrast(1.35) grayscale(1) sepia(1) hue-rotate(65deg) saturate(2.2)}
+#flash{position:absolute;inset:0;border:8px solid var(--bad);opacity:0;transition:opacity .2s;pointer-events:none}
 #flash.on{opacity:1}
-#status{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.65);padding:4px 12px;border-radius:20px;font-size:15px;font-weight:600}
+#top{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;flex-wrap:wrap;padding:calc(env(safe-area-inset-top,0px) + 12px) 12px 0}
+#status,.tag{background:rgba(0,0,0,.65);padding:4px 12px;border-radius:20px;font-size:15px;font-weight:600}
+.tag{color:#9dffb8}
+#fsHint{position:absolute;left:50%;top:40%;transform:translateX(-50%);background:rgba(0,0,0,.75);padding:12px 18px;border-radius:12px;font-weight:600;text-align:center;max-width:80%}
+#bottom{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;gap:10px;padding:40px 14px calc(env(safe-area-inset-bottom,0px) + 14px);background:linear-gradient(transparent,rgba(0,0,0,.85) 40px)}
+#bottom p{color:#cfe0d4;font-size:14px;margin:0}
+#lockBtn{position:relative;overflow:hidden;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.25);touch-action:none}
+#lockFill{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(61,220,132,.45)}
+#lockTxt{position:relative}
+#ctrl{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:10px;background:rgba(15,26,20,.92);border-radius:14px;padding:12px}
+#ctrl[hidden]{display:none}
 .meter{height:14px;background:#0b130e;border-radius:7px;overflow:hidden;position:relative;margin-top:10px}
 .meter i{display:block;height:100%;width:0;background:var(--go);transition:width .15s}
 .meter b{position:absolute;top:0;bottom:0;width:2px;background:var(--warn)}
@@ -91,6 +106,35 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
   </div>
 
   <div class="panel">
+    <h2>Visão noturna</h2>
+    <label for="night">Modo</label>
+    <select id="night">
+      <option value="auto">Automático (liga quando escurece)</option>
+      <option value="on">Sempre ligado</option>
+      <option value="off">Desligado</option>
+    </select>
+    <p>Clareia a imagem, filtra o chiado do escuro e pede à câmera exposição máxima. Precisa de um pouco de luz (lua, poste, luz da casa): no breu total nenhuma câmera de celular enxerga.</p>
+    <div class="check"><input type="checkbox" id="nightLight"><label for="nightLight">Deixar a lanterna acesa quando escurecer</label></div>
+    <p>Ilumina pra valer, mas pode incomodar os pássaros. A cada 15 min ela apaga por um instante pra ver se já amanheceu.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Microfone</h2>
+    <div class="check"><input type="checkbox" id="micSend" checked><label for="micSend">Mandar o som do viveiro pro PC</label></div>
+    <div class="check"><input type="checkbox" id="micTrig"><label for="micTrig">Disparar o alarme por barulho também</label></div>
+    <label for="micSens">Barulho que dispara <span class="val" id="micSensV"></span></label>
+    <input type="range" id="micSens" min="6" max="40" step="1" value="18">
+    <p>Quantos decibéis acima do barulho normal do local. Menor = mais sensível. O próprio alarme não conta.</p>
+    <p>Atenção: em alguns Androids, usar o microfone com caixinha Bluetooth deixa o som do alarme mais baixo ou com qualidade de ligação. Teste; se piorar, desmarque as duas opções acima.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Tela</h2>
+    <div class="check"><input type="checkbox" id="kiosk" checked><label for="kiosk">Tela cheia e bloqueada durante a vigilância</label></div>
+    <p>Pra parar, segure o botão de desbloquear por 3 s. Pra travar de verdade (nem o botão de início sai), use a “Fixação de app” do Android: Configurações › Segurança › Fixar app.</p>
+  </div>
+
+  <div class="panel">
     <h2>Acompanhar pelo PC</h2>
     <div class="check"><input type="checkbox" id="share" checked><label for="share">Transmitir a câmera ao vivo</label></div>
     <label for="code">Código de acesso</label>
@@ -112,14 +156,24 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 </section>
 
 <section id="run" hidden>
-  <div id="cam"><video id="v" playsinline muted autoplay></video><div id="flash"></div><span id="status">Calibrando…</span></div>
-  <div class="meter"><i id="lvl"></i><b id="thr"></b></div>
-  <p>Barra = movimento agora. Linha amarela = ponto de disparo. <span id="torchInfo"></span></p>
-  <p><span id="audInfo"></span> <span id="shareInfo"></span></p>
-  <button class="go" id="tap" type="button" style="margin-top:10px;background:var(--bad);color:#fff" hidden>O celular pausou o som. Toque aqui pra reativar</button>
-  <button class="go" id="silence" type="button" style="margin-top:10px;background:var(--warn)" hidden>Silenciar alarme</button>
-  <div class="row" style="margin-top:10px"><button id="fire" type="button">Disparar agora</button><button class="stop" id="stop" type="button">Parar vigilância</button></div>
-  <div class="panel"><strong>Disparos</strong><ul id="log"><li><p>Nenhum ainda.</p></li></ul></div>
+  <video id="v" playsinline muted autoplay></video>
+  <div id="flash"></div>
+  <div id="top"><span id="status">Calibrando…</span><span id="nightTag" class="tag" hidden>Visão noturna</span></div>
+  <div id="fsHint" hidden>Toque na tela pra voltar à tela cheia</div>
+  <div id="bottom">
+    <div class="meter"><i id="lvl"></i><b id="thr"></b></div>
+    <div class="meter" id="micMeter" hidden><i id="micLvl" style="background:#5ab0ff"></i><b style="left:50%"></b></div>
+    <p id="camInfo" style="color:var(--warn)"></p>
+    <button class="go" id="tap" type="button" style="background:var(--bad);color:#fff" hidden>O celular pausou o som. Toque aqui pra reativar</button>
+    <button class="go" id="silence" type="button" style="background:var(--warn)" hidden>Silenciar alarme</button>
+    <button id="lockBtn" type="button"><span id="lockFill"></span><span id="lockTxt">Segure 3 s para desbloquear</span></button>
+    <div id="ctrl" hidden>
+      <p>Barra = movimento agora. Linha amarela = ponto de disparo. <span id="torchInfo"></span></p>
+      <p><span id="audInfo"></span> <span id="shareInfo"></span> <span id="nightInfo"></span></p>
+      <div class="row"><button id="fire" type="button">Disparar agora</button><button class="stop" id="stop" type="button">Parar vigilância</button></div>
+      <strong style="display:block;margin-top:12px">Disparos</strong><ul id="log"><li><p>Nenhum ainda.</p></li></ul>
+    </div>
+  </div>
 </section>
 </main>
 
@@ -131,7 +185,7 @@ const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},
 const rnd=()=>'viveiro-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,8);
 
 /* ---------- configurações ---------- */
-const F=['kind','dur','vol','sens','cool','arm','topic','code'],C=['awake','push','torch','fast','share'];
+const F=['kind','dur','vol','sens','cool','arm','topic','code','night','micSens'],C=['awake','push','torch','fast','share','nightLight','kiosk','micSend','micTrig'];
 const key=k=>['sens','dur','cool'].includes(k)?k+'2':k; /* chaves novas: padrões mudaram */
 const newCode=()=>{const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';const r=crypto.getRandomValues(new Uint8Array(8));for(const x of r)s+=a[x%a.length];return s};
 $('topic').value=rnd();$('code').value=newCode();
@@ -144,7 +198,7 @@ function sync(){
   F.forEach(k=>store.set(key(k),$(k).value));C.forEach(k=>store.set(k,$(k).checked?'1':'0'));
   $('durV').textContent=$('dur').value+' s';$('volV').textContent=$('vol').value+'%';
   $('sensV').textContent=(+$('sens').value).toLocaleString('pt-BR',{minimumFractionDigits:1})+'%';$('coolV').textContent=$('cool').value+' s';
-  $('armV').textContent=$('arm').value+' s';$('topicShow').textContent=$('topic').value;
+  $('armV').textContent=$('arm').value+' s';$('micSensV').textContent='+'+$('micSens').value+' dB';$('topicShow').textContent=$('topic').value;
   $('fileBox').hidden=$('kind').value!=='arquivo';
   $('thr').style.left='50%';
 }
@@ -282,26 +336,78 @@ let stream=null,timer=null,bg=null,hits=0,last=0,armAt=0,lock=null,count=0,pause
 const track=()=>stream?.getVideoTracks()[0];
 const torchOk=t=>{try{return !!t.getCapabilities?.().torch}catch(e){return false}};
 async function setTorch(on){try{await track()?.applyConstraints({advanced:[{torch:on}]})}catch(e){}}
+/* ---------- câmera ---------- */
+const BACK={facingMode:'environment',width:{ideal:1280}};
+const stopCam=()=>{try{stream?.getTracks().forEach(t=>t.stop())}catch(e){}stream=null};
+/* getUserMedia com tempo limite; se responder depois do limite, fecha a câmera pra não ficar presa */
+function gum(video,ms=6000){
+  return new Promise((ok,no)=>{
+    let done=false;
+    const t=setTimeout(()=>{done=true;no(new Error('a câmera não respondeu'))},ms);
+    navigator.mediaDevices.getUserMedia({video,audio:false}).then(s=>{
+      if(done){s.getTracks().forEach(x=>x.stop());return}
+      clearTimeout(t);ok(s);
+    },e=>{if(!done){clearTimeout(t);no(e)}});
+  });
+}
 async function findTorchCamera(){
-  /* em celulares com várias câmeras traseiras, a escolhida pode não ter flash: procura uma que tenha */
+  /* em celulares com várias câmeras traseiras, a escolhida pode não ter flash: procura uma que tenha.
+     No Android só uma câmera abre por vez, então fecha a atual antes de testar outra. */
   if(torchOk(track()))return true;
-  let devs=[];try{devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput')}catch(e){return false}
+  let devs=[];try{devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId)}catch(e){return false}
   const current=track()?.getSettings().deviceId;
-  for(const d of devs){
-    if(d.deviceId===current)continue;
-    let s=null;
-    try{s=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:d.deviceId},width:{ideal:1280}},audio:false})}catch(e){continue}
+  const others=devs.filter(d=>d.deviceId!==current&&!/front|frontal|user|selfie/i.test(d.label)).slice(0,4);
+  if(!others.length)return false;
+  stopCam();
+  for(const d of others){
+    let s=null;try{s=await gum({deviceId:{exact:d.deviceId},width:{ideal:1280}},4000)}catch(e){continue}
     const t=s.getVideoTracks()[0];
-    if(torchOk(t)&&t.getSettings().facingMode!=='user'){stream.getTracks().forEach(x=>x.stop());stream=s;return true}
+    if(torchOk(t)&&t.getSettings().facingMode!=='user'){stream=s;store.set('torchCam',d.deviceId);return true}
     s.getTracks().forEach(x=>x.stop());
   }
+  stream=await gum(BACK); /* nenhuma tem flash: volta pra traseira padrão */
+  store.set('torchCam','none');
   return false;
+}
+let camBusy=false,lastVTAt=0;
+/* conta quadros que chegam de verdade, pra perceber câmera congelada */
+const hasRVFC='requestVideoFrameCallback' in HTMLVideoElement.prototype;
+if(hasRVFC){const v=$('v');const f=()=>{lastVTAt=Date.now();v.requestVideoFrameCallback(f)};v.requestVideoFrameCallback(f)}
+document.addEventListener('visibilitychange',()=>{lastVTAt=Date.now()});
+async function openCamera(){
+  camBusy=true;stopCam();
+  try{
+    $('status').textContent='Abrindo câmera…';
+    const saved=store.get('torchCam','');
+    if($('torch').checked&&saved&&saved!=='none'){
+      try{stream=await gum({deviceId:{exact:saved},width:{ideal:1280}});if(!torchOk(track())){stopCam();store.set('torchCam','')}}catch(e){stopCam();store.set('torchCam','')}
+    }
+    if(!stream)stream=await gum(BACK);
+    if($('torch').checked&&store.get('torchCam','')!=='none'){$('status').textContent='Procurando câmera com flash…';hasTorch=await findTorchCamera()}
+    else hasTorch=$('torch').checked&&torchOk(track());
+    const v=$('v');v.srcObject=stream;
+    try{await v.play()}catch(e){}
+    await new Promise(r=>{if(v.readyState>=2)return r();const t=setTimeout(r,6000);v.onloadeddata=()=>{clearTimeout(t);r()}});
+    const tr=track();if(tr)tr.onended=()=>{if(stream&&!camBusy)reopenCamera('a câmera foi fechada')};
+    bg=null;hits=0;lastVTAt=Date.now();
+    $('torchInfo').textContent=!$('torch').checked?'':hasTorch?'Flash: pronto.':'Flash: este celular/navegador não deixa controlar.';
+    if(night)applyExposure(true);
+    if(lightOn)setTorch(true);
+    viewers.forEach((_,id)=>callViewer(id)); /* PC recebe o vídeo novo */
+    if(v.readyState<2)throw new Error('a câmera abriu, mas não mandou imagem');
+  }finally{camBusy=false}
+}
+async function reopenCamera(why){
+  if(camBusy||!running)return;
+  $('camInfo').textContent='Câmera: '+why+'. Reabrindo…';
+  try{await openCamera();$('camInfo').textContent=''}
+  catch(e){$('camInfo').textContent='Câmera: '+(e.message||e.name)+'. Tentando de novo…'}
 }
 function blinkTorch(sec){
   if(!$('torch').checked||!hasTorch)return;
   clearInterval(blink);let on=false;const end=Date.now()+sec*1000;
   blink=setInterval(()=>{
-    if(!stream||Date.now()>end){clearInterval(blink);blink=null;setTorch(false);return}
+    if(!stream||Date.now()>end){clearInterval(blink);blink=null;setTorch(lightOn);return}
     on=!on;setTorch(on);
   },200);
 }
@@ -311,11 +417,13 @@ document.addEventListener('visibilitychange',()=>{if(stream&&document.visibility
 
 function snapshot(){
   const v=$('v');shot.width=640;shot.height=Math.round(640*v.videoHeight/v.videoWidth)||480;
-  shot.getContext('2d').drawImage(v,0,0,shot.width,shot.height);
+  const sc=shot.getContext('2d');
+  sc.filter=night?'brightness('+(v.style.getPropertyValue('--nb')||2)+') contrast(1.35) grayscale(1) sepia(1) hue-rotate(65deg) saturate(2.2)':'none';
+  sc.drawImage(v,0,0,shot.width,shot.height);sc.filter='none';
   return new Promise(r=>shot.toBlob(r,'image/jpeg',.7));
 }
 
-async function trigger(score){
+async function trigger(score,why){
   count++;
   const sec=+$('dur').value;
   /* trava a detecção já, antes de qualquer espera, pra não disparar duas vezes seguidas */
@@ -329,37 +437,190 @@ async function trigger(score){
   const time=new Date().toLocaleTimeString('pt-BR');
   const log=$('log');if(count===1)log.innerHTML='';
   const li=document.createElement('li'),img=document.createElement('img'),sp=document.createElement('span');
-  img.src=URL.createObjectURL(blob);sp.textContent=time+(score?' · movimento '+score.toFixed(1)+'%':' · manual');
+  const what=why||(score?'movimento '+score.toFixed(1)+'%':'manual');
+  img.src=URL.createObjectURL(blob);sp.textContent=time+' · '+what;
   li.append(img,sp);log.prepend(li);
   somP.then(r=>{sp.textContent+=' · '+r;if(r.startsWith('sem som'))sp.style.color='var(--bad)';broadcast({t:'som',id:count,r})});
-  if(viewers.size){try{broadcast({t:'disparo',id:count,time,score,img:await blob.arrayBuffer()})}catch(e){}}
+  if(viewers.size){try{broadcast({t:'disparo',id:count,time,score,what,img:await blob.arrayBuffer()})}catch(e){}}
   while(log.children.length>20){const old=log.lastChild.querySelector('img');if(old)URL.revokeObjectURL(old.src);log.lastChild.remove()}
   if($('push').checked&&$('topic').value){
-    try{await notify(blob,'Detectado as '+time);sp.textContent+=' · enviado'}catch(e){sp.textContent+=' · falha ao enviar'}
+    try{await notify(blob,'Detectado as '+time+' ('+what+')');sp.textContent+=' · enviado'}catch(e){sp.textContent+=' · falha ao enviar'}
   }
 }
 
 function tick(){
-  const v=$('v');if(v.readyState<2)return;
+  const v=$('v');
+  if(running)micTick();
+  if(camBusy)return;
+  const tr=track();
+  if(!tr||tr.readyState!=='live'){bg=null;hits=0;$('status').textContent='Câmera caiu, reabrindo…';return} /* imagem preta não é movimento */
+  if(v.readyState<2){$('status').textContent='Esperando imagem da câmera…';return}
+  if(!hasRVFC)lastVTAt=Date.now(); /* sem contador de quadros: não dá pra saber se congelou */
   cx.drawImage(v,0,0,W,H);
   const d=cx.getImageData(0,0,W,H).data,n=W*H,g=new Float32Array(n);
   for(let i=0;i<n;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
-  if(Date.now()<pauseUntil){bg=null;hits=0;$('status').textContent='Alarme!';$('lvl').style.width='0';broadcast({t:'nivel',s:0,sens:+$('sens').value,st:'Alarme!'});return}
+  /* ---- visão noturna: mede a luz, clareia e soma 2 quadros pra tirar o chiado ---- */
+  let avg=0;for(let i=0;i<n;i++)avg+=g[i];avg/=n;
+  updateNight(avg);
+  if(night){
+    const gain=Math.min(6,Math.max(1,110/Math.max(avg,4)));
+    if(Math.abs(gain/lastGain-1)>.2){bg=null;prevG=null;lastGain=gain}
+    v.style.setProperty('--nb',Math.min(4,gain).toFixed(2));
+    const cur=new Float32Array(n);
+    for(let i=0;i<n;i++){cur[i]=g[i]*gain;g[i]=prevG?(cur[i]+prevG[i])/2:cur[i]}
+    prevG=cur;
+  }else{prevG=null;lastGain=1}
+  if(Date.now()<pauseUntil){
+    const st=$('silence').hidden?'Ajustando imagem…':'Alarme!';
+    bg=null;hits=0;$('status').textContent=st;$('lvl').style.width='0';broadcast({t:'nivel',s:0,sens:+$('sens').value,st,n:night?+v.style.getPropertyValue('--nb')||2:0});return;
+  }
   if(!bg){bg=g;return}
   /* compensa mudança geral de luz (nuvem, flash de longe) tirando a média da diferença */
   let mean=0;for(let i=0;i<n;i++)mean+=g[i]-bg[i];mean/=n;
-  let changed=0;
-  for(let i=0;i<n;i++){if(Math.abs(g[i]-bg[i]-mean)>PIX)changed++;bg[i]=bg[i]*.9+g[i]*.1}
+  /* limiar por pixel se adapta ao chiado da câmera (maior no escuro) */
+  const thr=Math.max(night?8:PIX,3*noise);
+  let changed=0,abs=0;
+  for(let i=0;i<n;i++){const dd=Math.abs(g[i]-bg[i]-mean);abs+=dd;if(dd>thr)changed++;bg[i]=bg[i]*.9+g[i]*.1}
+  noise=noise*.97+Math.min(abs/n,20)*.03;
   const score=changed/n*100,sens=+$('sens').value;
   $('lvl').style.width=Math.min(100,score/sens*50)+'%';
   $('lvl').style.background=score>=sens?'var(--bad)':'var(--go)';
   const left=Math.ceil((armAt-Date.now())/1000);
   if(left>0){$('status').textContent='Armando em '+left+' s';hits=0;broadcast({t:'nivel',s:score,sens,st:'Armando em '+left+' s'});return}
   $('status').textContent='Vigiando · '+count+' disparo(s)';
-  broadcast({t:'nivel',s:score,sens,st:$('status').textContent});
+  broadcast({t:'nivel',s:score,sens,st:$('status').textContent,n:night?+v.style.getPropertyValue('--nb')||2:0});
   hits=score>=sens?hits+1:0;
   if(hits>=($('fast').checked?1:2)&&Date.now()-last>$('cool').value*1000){hits=0;trigger(score)}
 }
+
+/* ---------- visão noturna ---------- */
+let night=false,nightVotes=0,prevG=null,lastGain=1,noise=3,lightOn=false,lightCheckT=null;
+function updateNight(avg){
+  const mode=$('night').value;
+  let want;
+  if(mode==='on')want=true;
+  else if(mode==='off')want=false;
+  else if(blink||lightOn)return; /* flash piscando ou lanterna acesa: a luz medida não é a do ambiente */
+  else want=night?avg<80:avg<45; /* histerese: liga abaixo de 45, só desliga acima de 80 */
+  if(want===night){nightVotes=0;return}
+  if(mode!=='auto'||++nightVotes>=12){nightVotes=0;setNight(want)} /* 3 s confirmando */
+}
+async function setNight(on){
+  night=on;prevG=null;bg=null;lastGain=1;
+  $('v').classList.toggle('night',on);$('nightTag').hidden=!on;
+  pauseUntil=Math.max(pauseUntil,Date.now()+1500);
+  await applyExposure(on);
+  setLight(on&&$('nightLight').checked&&hasTorch);
+}
+async function applyExposure(on){
+  const t=track();let c={};
+  try{c=t?.getCapabilities?.()||{}}catch(e){}
+  const adv={};
+  if(c.exposureMode&&c.exposureMode.includes('continuous'))adv.exposureMode='continuous';
+  if(c.exposureCompensation)adv.exposureCompensation=on?c.exposureCompensation.max:Math.max(c.exposureCompensation.min,Math.min(0,c.exposureCompensation.max));
+  if(c.frameRate&&c.frameRate.max)adv.frameRate=on?Math.max(c.frameRate.min||1,Math.min(12,c.frameRate.max)):Math.min(30,c.frameRate.max); /* menos quadros = exposição mais longa */
+  if(Object.keys(adv).length){try{await t.applyConstraints({advanced:[adv]})}catch(e){}}
+  $('nightInfo').textContent=!on?'':c.exposureCompensation?'Noite: exposição da câmera no máximo.':'Noite: clareando por software (a câmera não deixa ajustar exposição).';
+}
+function setLight(on){
+  clearTimeout(lightCheckT);
+  if(lightOn!==on){lightOn=on;setTorch(on);bg=null;pauseUntil=Math.max(pauseUntil,Date.now()+1500)}
+  if(on)lightCheckT=setTimeout(()=>{ /* apaga um pouco pra ver se amanheceu */
+    if(!running||!lightOn)return;
+    lightOn=false;setTorch(false);bg=null;nightVotes=0;pauseUntil=Math.max(pauseUntil,Date.now()+5000);
+    setTimeout(()=>{if(running&&night&&$('nightLight').checked&&hasTorch&&!lightOn)setLight(true)},5000);
+  },15*60*1000);
+}
+
+/* ---------- microfone ---------- */
+let mic=null,micAn=null,micBuf=null,micAmb=-60,micHits=0,micTrigs=[];
+async function openMic(){
+  closeMic();
+  if(!$('micSend').checked&&!$('micTrig').checked)return;
+  try{
+    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});
+  }catch(e){$('camInfo').textContent='Microfone: sem acesso ('+(e.message||e.name)+').';mic=null;return}
+  if($('micTrig').checked){
+    try{
+      await ensureAc();
+      micAn=ac.createAnalyser();micAn.fftSize=2048;micBuf=new Float32Array(micAn.fftSize);
+      const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=120; /* ignora o zumbido grave e o sinal da caixinha */
+      ac.createMediaStreamSource(mic).connect(hp).connect(micAn);
+      micAmb=-60;micHits=0;micTrigs=[];$('micMeter').hidden=false;
+    }catch(e){micAn=null}
+  }
+}
+function closeMic(){try{mic?.getTracks().forEach(t=>t.stop())}catch(e){}mic=null;micAn=null;$('micMeter').hidden=true}
+function micTick(){
+  if(!micAn)return;
+  micAn.getFloatTimeDomainData(micBuf);
+  let s=0;for(let i=0;i<micBuf.length;i++)s+=micBuf[i]*micBuf[i];
+  const db=10*Math.log10(s/micBuf.length+1e-10),over=db-micAmb,lim=+$('micSens').value;
+  $('micLvl').style.width=Math.max(0,Math.min(100,over/lim*50))+'%';
+  if(Date.now()<pauseUntil+800){micHits=0;return} /* o alarme e o eco dele não contam */
+  /* aprende o barulho normal do lugar: rápido quando quieto, devagar quando alto (chuva ou vento
+     contínuo viram "normal" em ~30 s, senão o alarme dispararia sem parar). Piso evita sensibilidade
+     exagerada em silêncio total. */
+  micAmb=Math.max(-70,micAmb+(db-micAmb)*(over<lim?.02:.03));
+  micHits=over>=lim?micHits+1:0;
+  if(micHits>=2&&Date.now()>armAt&&Date.now()-last>$('cool').value*1000){
+    micHits=0;
+    const now=Date.now();micTrigs=micTrigs.filter(t=>now-t<60000);
+    if(micTrigs.length>=2){ /* 3º disparo por barulho em 1 min: é barulho contínuo, vira o novo normal */
+      micAmb=db;micTrigs=[];
+      $('camInfo').textContent='Microfone: barulho contínuo (chuva, vento?). Ajustei o “normal” pra ele.';
+      setTimeout(()=>{if($('camInfo').textContent.startsWith('Microfone: barulho'))$('camInfo').textContent=''},20000);
+      return;
+    }
+    micTrigs.push(now);
+    trigger(0,'barulho +'+Math.round(over)+' dB');
+  }
+}
+/* o que vai pro PC: vídeo da câmera + som do microfone */
+function outStream(){
+  if(!stream)return null;
+  const tracks=[...stream.getVideoTracks()];
+  if(mic&&$('micSend').checked)tracks.push(...mic.getAudioTracks());
+  return new MediaStream(tracks);
+}
+
+/* ---------- tela cheia e bloqueio ---------- */
+const standalone=matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+const kiosk=()=>$('kiosk').checked;
+async function goFull(){
+  if(!kiosk())return;
+  try{if(!document.fullscreenElement&&document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
+  try{await screen.orientation?.lock?.('portrait')}catch(e){}
+  $('fsHint').hidden=true;
+}
+document.addEventListener('fullscreenchange',()=>{if(running&&kiosk()&&!document.fullscreenElement&&!standalone)$('fsHint').hidden=false});
+$('run').addEventListener('pointerdown',()=>{if(running&&kiosk()&&!document.fullscreenElement&&!standalone)goFull()});
+$('run').addEventListener('contextmenu',e=>e.preventDefault());
+let unlocked=false,holdT=null,holdStart=0,relockT=null;
+function setLocked(lock){
+  unlocked=!lock;$('ctrl').hidden=lock;
+  $('lockTxt').textContent=lock?'Segure 3 s para desbloquear':'Bloquear de novo';
+  clearTimeout(relockT);if(!lock&&kiosk())relockT=setTimeout(()=>setLocked(true),60000);
+}
+$('lockBtn').addEventListener('pointerdown',()=>{
+  if(unlocked){setLocked(true);return}
+  holdStart=Date.now();
+  const step=()=>{
+    const p=Math.min(1,(Date.now()-holdStart)/3000);$('lockFill').style.width=p*100+'%';
+    if(p>=1){holdT=null;$('lockFill').style.width='0';setLocked(false);return}
+    holdT=requestAnimationFrame(step);
+  };
+  holdT=requestAnimationFrame(step);
+});
+const cancelHold=()=>{if(holdT){cancelAnimationFrame(holdT);holdT=null;$('lockFill').style.width='0'}};
+['pointerup','pointercancel','pointerleave'].forEach(ev=>$('lockBtn').addEventListener(ev,cancelHold));
+$('ctrl').addEventListener('pointerdown',()=>{if(unlocked&&kiosk()){clearTimeout(relockT);relockT=setTimeout(()=>setLocked(true),60000)}});
+/* botão voltar do Android não sai da vigilância */
+window.addEventListener('popstate',()=>{
+  if(running&&kiosk()){history.pushState({vigia:1},'');$('camInfo').textContent='Pra sair: segure “desbloquear” e toque em Parar vigilância.';setTimeout(()=>{if($('camInfo').textContent.startsWith('Pra sair'))$('camInfo').textContent=''},4000)}
+});
+window.addEventListener('beforeunload',e=>{if(running&&kiosk()){e.preventDefault();e.returnValue=''}});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 /* ---------- transmissão ao vivo pro PC (WebRTC via PeerJS) ---------- */
 let peer=null,retryT=null;const viewers=new Map();
@@ -372,7 +633,7 @@ function viewersChanged(){
 function callViewer(id){
   const v=viewers.get(id);if(!v||!stream)return;
   try{v.call?.close()}catch(e){}
-  v.call=peer.call(id,stream);
+  v.call=peer.call(id,outStream());
 }
 function startShare(){
   if(!$('share').checked||!$('code').value)return;
@@ -410,30 +671,44 @@ function stopShare(){
 
 $('start').onclick=async()=>{
   $('msg').textContent='';
+  goFull(); /* precisa ser logo no toque, antes de qualquer espera */
+  if(kiosk())history.pushState({vigia:1},'');
   await unlock();keepAwake($('awake').checked);
-  try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}},audio:false});
-  }catch(e){$('msg').textContent='Sem acesso à câmera: '+e.message;return}
-  hasTorch=$('torch').checked?await findTorchCamera():false;
-  $('torchInfo').textContent=!$('torch').checked?'':hasTorch?'Flash: pronto.':'Flash: este celular/navegador não deixa controlar.';
-  $('v').srcObject=stream;bg=null;hits=0;pauseUntil=0;armAt=Date.now()+$('arm').value*1000;
+  $('start').disabled=true;$('start').textContent='Abrindo câmera…';
+  night=false;lightOn=false;nightVotes=0;noise=3;$('v').classList.remove('night');$('nightTag').hidden=true;
+  try{await openCamera()}
+  catch(e){
+    stopCam();$('start').disabled=false;$('start').textContent='Iniciar vigilância';
+    try{if(document.fullscreenElement)document.exitFullscreen()}catch(err){}
+    $('msg').textContent='Problema na câmera: '+(e.message||e.name)+'. Feche outros apps que usam a câmera e tente de novo.';return;
+  }
+  $('camInfo').textContent='';
+  await openMic();
+  $('start').disabled=false;$('start').textContent='Iniciar vigilância';
+  running=true;pauseUntil=0;armAt=Date.now()+$('arm').value*1000;
+  $('lockBtn').hidden=!kiosk();setLocked(kiosk());
   $('setup').hidden=true;$('run').hidden=false;window.scrollTo(0,0);
-  wake();timer=setInterval(tick,250);
+  wake();clearInterval(timer);timer=setInterval(tick,250);
   needTap(false);audioStatus();startShare();
   clearInterval(watch);
-  watch=setInterval(async()=>{ /* se o celular pausar o som, tenta religar sozinho */
+  watch=setInterval(async()=>{ /* religa som e câmera se o celular derrubar algum dos dois */
+    if(!running)return;
+    const tr=track();
+    if(!camBusy&&(!tr||tr.readyState==='ended'))reopenCamera('a câmera caiu');
+    else if(!camBusy&&document.visibilityState==='visible'&&Date.now()-lastVTAt>8000)reopenCamera('a imagem congelou');
     if(!stream)return;
     if(ac&&ac.state!=='running'){await ensureAc();if(ac.state==='running')keepAwake($('awake').checked)}
     if($('awake').checked&&!keep&&ac?.state==='running')keepAwake(true);
     audioStatus();if(!ac||ac.state==='running')needTap(false);
   },3000);
 };
-let watch=null;
+let watch=null,running=false;
+$('torch').addEventListener('change',()=>store.set('torchCam','')); /* procura a câmera com flash de novo */
 $('tap').onclick=async()=>{await unlock();keepAwake($('awake').checked);if(!ac||ac.state==='running')needTap(false)};
 document.addEventListener('pointerdown',()=>{if(stream&&ac&&ac.state!=='running')unlock()});
 let endT=null;
 function endAlarm(){
-  clearTimeout(endT);clearInterval(blink);blink=null;setTorch(false);stopAlarm();
+  clearTimeout(endT);clearInterval(blink);blink=null;setTorch(lightOn);stopAlarm();
   $('flash').classList.remove('on');$('silence').hidden=true;
 }
 $('silence').onclick=()=>{
@@ -445,8 +720,12 @@ $('fire').onclick=()=>trigger(0);
 $('stop').onclick=()=>{
   clearInterval(timer);clearInterval(watch);endAlarm();keepAwake(false);needTap(false);
   broadcast({t:'parou'});stopShare();
-  stream?.getTracks().forEach(t=>t.stop());stream=null;
+  running=false;setLight(false);night=false;$('v').classList.remove('night');$('nightTag').hidden=true;
+  closeMic();stopCam();
   try{lock?.release()}catch(e){}
+  try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
+  try{screen.orientation?.unlock?.()}catch(e){}
+  $('fsHint').hidden=true;
   $('run').hidden=true;$('setup').hidden=false;
 };
 }
